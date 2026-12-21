@@ -1,5 +1,8 @@
 # Render PlantUML diagrams with AWS Lambda
 
+[![CI](https://github.com/mmajis/plantuml-serverless/actions/workflows/ci.yml/badge.svg)](https://github.com/mmajis/plantuml-serverless/actions/workflows/ci.yml)
+[![CodeQL](https://github.com/mmajis/plantuml-serverless/actions/workflows/codeql.yml/badge.svg)](https://github.com/mmajis/plantuml-serverless/actions/workflows/codeql.yml)
+
 A serverless UI + API to render [PlantUML](http://plantuml.com) diagrams.
 
 > [!WARNING]
@@ -33,6 +36,7 @@ For example, to have Visual Studio Code PlantUML plugin render using your own se
   blocks scripts. The editor page allows only its own script and style (by hash), can't be framed and
   never contains data from the request: shared `/uml/` links are decoded in the browser.
 - API Gateway throttles the whole stage (parameters `ThrottlingRateLimit` and `ThrottlingBurstLimit`).
+- To report a vulnerability, see [SECURITY.md](SECURITY.md).
 
 ## Editor
 
@@ -77,6 +81,27 @@ checks each route, including that `%getenv` can't read a secret and that logs co
 
 ```bash
 scripts/smoke-test.py plantuml-serverless:local
+```
+
+### Continuous integration
+
+[`.github/workflows/ci.yml`](.github/workflows/ci.yml) runs on every push and pull request, and every Monday on `master`:
+
+- `cfn-lint` on `template.yml`, `npm audit` and `npm audit signatures` for the UI dependencies
+- `./mvnw verify -Pe2e`: every test above, including the browser tests
+- a Docker build of the image, the smoke test against it, and a [Trivy](https://trivy.dev) scan of its OS packages and
+  jars. The scan fails on any vulnerability that has a fix, at any severity. Vulnerabilities without a fix are
+  listed in the job log. Accepted exceptions live in [`.trivyignore.yaml`](.trivyignore.yaml), each with a
+  justification and an expiry date; an expired exception fails the build again.
+
+On `master`, the scan results also go to the repository's Security tab. [CodeQL](.github/workflows/codeql.yml)
+analyzes the Java code, the TypeScript editor and the workflow files. [Dependabot](.github/dependabot.yml) proposes
+weekly updates for Maven, npm, the base image digest and GitHub Actions.
+
+To run the scan locally against an image you built:
+
+```bash
+trivy image --scanners vuln --ignorefile .trivyignore.yaml --ignore-unfixed --exit-code 1 plantuml-serverless:local
 ```
 
 ## UI development

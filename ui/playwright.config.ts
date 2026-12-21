@@ -18,7 +18,8 @@ export default defineConfig({
   reporter: process.env.CI ? [["list"], ["html", { open: "never" }]] : "list",
   use: {
     baseURL: `http://localhost:${port}/plantuml/`,
-    trace: "off",
+    // Traces only for a failing test on its retry in CI (uploaded as a build artifact).
+    trace: process.env.CI ? "on-first-retry" : "off",
   },
   projects: [
     {

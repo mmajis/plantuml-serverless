@@ -1,2 +1,5 @@
-**/node_modules
-bin
+# The image only needs the Maven build output (see lambdacontainer/Dockerfile).
+# Everything else stays out of the build context, including ui/node and node_modules.
+*
+!target/classes
+!target/dependency

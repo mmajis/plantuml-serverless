@@ -1,0 +1,90 @@
+# Weekly version updates, grouped to keep the number of pull requests small. Every update has to
+# pass CI: the contract and security suites, the browser tests, the smoke test and the image scan.
+#
+# The 7-day cooldown waits a week after a release before proposing it, so a compromised release
+# that gets pulled within days never reaches a pull request. Security updates skip the cooldown.
+#
+# Not covered here, bump by hand: Node.js and npm (.nvmrc, ui/package.json engines and
+# packageManager, pom.xml node.version and npm.version), the Maven wrapper, and the tool versions
+# in .github/workflows/ci.yml. Moving to a new Java or Node.js LTS is a deliberate change.
+
+version: 2
+
+updates:
+  - package-ecosystem: maven
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+      time: "06:00"
+      timezone: Europe/Helsinki
+    cooldown:
+      default-days: 7
+    labels: [dependencies, java]
+    commit-message:
+      prefix: deps
+    groups:
+      # A PlantUML release gets its own pull request: it is the dependency most likely to change
+      # behaviour, and its release notes deserve a read.
+      plantuml:
+        patterns: ["net.sourceforge.plantuml:*"]
+      maven:
+        patterns: ["*"]
+        update-types: [minor, patch]
+
+  - package-ecosystem: npm
+    directory: /ui
+    schedule:
+      interval: weekly
+      day: monday
+      time: "06:00"
+      timezone: Europe/Helsinki
+    cooldown:
+      default-days: 7
+    versioning-strategy: increase
+    labels: [dependencies, ui]
+    commit-message:
+      prefix: deps
+    ignore:
+      # @types/node follows the Node.js major version, which is pinned to the current LTS.
+      - dependency-name: "@types/node"
+        update-types: ["version-update:semver-major"]
+    groups:
+      editor:
+        patterns: ["@codemirror/*", "@lezer/*", "@replit/*"]
+        update-types: [minor, patch]
+      tooling:
+        patterns: ["*"]
+        update-types: [minor, patch]
+
+  - package-ecosystem: docker
+    directory: /lambdacontainer
+    schedule:
+      interval: weekly
+      day: monday
+      time: "06:00"
+      timezone: Europe/Helsinki
+    # No cooldown: new digests of the same tag carry the base image's security fixes.
+    labels: [dependencies, docker]
+    commit-message:
+      prefix: deps
+    ignore:
+      # Digest updates for java:25 only. A new Java version is a deliberate change.
+      - dependency-name: "*lambda/java"
+        update-types: ["version-update:semver-major"]
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+      time: "06:00"
+      timezone: Europe/Helsinki
+    cooldown:
+      default-days: 7
+    labels: [dependencies, ci]
+    commit-message:
+      prefix: ci
+    groups:
+      actions:
+        patterns: ["*"]
