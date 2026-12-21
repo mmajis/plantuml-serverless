@@ -19,3 +19,15 @@ confirm_changeset = true
 # Let SAM create and manage the S3 bucket and the ECR repository for the images.
 resolve_s3 = true
 resolve_image_repos = true
+
+# Used by .github/workflows/deploy.yml (sam deploy --config-env ci). The stack, the ECR repository
+# and the CloudFormation execution role come from deploy/github-deploy-role.yml and are passed on
+# the command line, so SAM creates nothing of its own and the deploy role needs no S3 access.
+[ci.build.parameters]
+use_buildkit = true
+
+[ci.deploy.parameters]
+capabilities = "CAPABILITY_IAM"
+confirm_changeset = false
+fail_on_empty_changeset = false
+no_progressbar = true

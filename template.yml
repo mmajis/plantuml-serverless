@@ -13,6 +13,15 @@ Parameters:
     Default: 100
     MinValue: 1
     Description: Burst of requests allowed above the rate limit.
+  MemorySize:
+    Type: Number
+    Default: 2048
+    MinValue: 512
+    MaxValue: 10240
+    Description: >-
+      Memory for each function in MB. Lambda gives CPU in proportion (1769 MB is one vCPU), and
+      rendering is CPU bound: cold starts take about 6 s at 512 MB and about 1.2 s at 2048 MB, and
+      warm requests cost about the same per request, because they finish faster.
   ReservedConcurrency:
     Type: Number
     Default: 0
@@ -40,7 +49,7 @@ Globals:
   Function:
     # API Gateway REST APIs time out after 29 seconds.
     Timeout: 20
-    MemorySize: 512
+    MemorySize: !Ref MemorySize
     Architectures: [x86_64]
     ReservedConcurrentExecutions: !If [HasReservedConcurrency, !Ref ReservedConcurrency, !Ref AWS::NoValue]
     Environment:

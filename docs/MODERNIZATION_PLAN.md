@@ -247,11 +247,33 @@ Done on 2026-12-21. Decisions: D8 Dependabot (not Renovate), D9 the image scan f
 - **Repository settings** (need an admin, not done from here): secret scanning, push protection and private vulnerability reporting on; a ruleset on `master` requiring a pull request and the `Build and test`, `Container image` and CodeQL checks; read-only default workflow token; the Actions policy that requires SHA-pinned actions.
 - **Only on `master`**: Dependabot version updates, scheduled runs and code scanning alerts work from the default branch, so they start once this branch is merged. The 100 open Dependabot alerts and 10 old Dependabot pull requests are all for the root `package-lock.json`, which this branch deletes; they should close after the merge.
 
-### Phase 6: Release
+### Phase 6: Release **(prepared; deployment and tag need an AWS account)**
 
-1. Deploy to a fresh dev stack. Run the contract suite against the deployed URL and check VS Code PlantUML extension compatibility (`plantuml.server` setting) by hand.
-2. Compare cold start and render latency against the old stack. If cold starts are too slow on Java 25, consider more memory (CPU scales with it), class data sharing (AppCDS) in the image, or moving to a zip package with SnapStart (SnapStart does not support container images).
-3. Tag `v1.0.0`, update the README and add release notes that list the intentional behaviour changes (D2, Smetana layout from D3, new security headers, sandboxed includes).
+Started on 2026-12-21. Deployment uses GitHub Actions with OpenID Connect (option 1 of three: a cloud session has no identity provider that AWS can trust, and AWS signs requests in a way the environment's network secrets cannot provide, so the alternatives were a stored key or deploying from the user's own computer).
+
+- **Deployment without stored keys**:
+  - `deploy/github-deploy-role.yml`, one stack per target environment: the GitHub OIDC provider (first stack in an account only), the ECR repository (scan on push, keeps 20 images, pull allowed for this stack's functions only), a CloudFormation execution role limited to resources named after the service stack (API Gateway excepted, its ARNs carry no names), and the deploy role. The deploy role trusts only `repo:mmajis/plantuml-serverless:environment:<name>`, so the GitHub environment's protection rules apply to every deployment. It can push to its repository, run change sets on its one stack through the execution role, and read the stack's outputs; it holds no Lambda, API Gateway or IAM permissions itself. `cfn-lint` passes.
+  - `.github/workflows/deploy.yml` (manual, per GitHub environment): checks the environment's variables, refuses `production` from any branch but `master`, builds and tests (`./mvnw package`), builds the image with `sam build` (BuildKit; SAM builds one image for all 8 functions), runs the smoke test and the Trivy gate on that exact image, deploys with `sam deploy --config-env ci` (no S3 bucket, no SAM-managed repository), then runs `scripts/api-check.py` and the Playwright suite against the live URL. `actionlint` and `zizmor` report nothing.
+  - Verified here: the template lints, `sam build --config-env ci` builds the image, the smoke test passes on it, and `sam deploy` with dummy credentials parses the configuration and gets as far as pushing the image. Not verified: anything that needs AWS (the role permissions in practice, whether `sam deploy` asks for an S3 bucket later, the deployment itself).
+- **Post-deploy checks**: `scripts/api-check.py BASE_URL` checks 16 things over HTTP (every route, PNG through API Gateway, security headers, gzip and ETag/304 on the editor page, 422 and 400 responses, `%getenv` returning nothing) and records cold and warm timings, also in the job summary. The Playwright suite runs against any URL with `E2E_BASE_URL`. Both pass against the local API server (16 of 16, 20 of 20).
+- **Cold starts**: the Lambda Java 25 base image already applies C1-only tiered compilation and a platform AOT cache by default, so the classic JVM flags are in place. Measured with the image under the Lambda emulator, CPU capped like Lambda (1769 MB = 1 vCPU), median cold start / warm request:
+
+  | Memory | Sequence SVG | C4 SVG | Editor page | Warm SVG |
+  |---|---|---|---|---|
+  | 512 MB | 6.1 s | 10.2 s | 4.4 s | 99 ms |
+  | 1024 MB | 2.8 s | 3.9 s | 2.2 s | 16 ms |
+  | 1769 MB | 1.6 s | 2.3 s | 1.0 s | 9 ms |
+  | 2048 MB | 1.2 s | 2.2 s | 0.8 s | 8 ms |
+  | 3008 MB | 0.7 s | 1.5 s | 0.5 s | 7 ms |
+
+  New template parameter `MemorySize`, default 2048 MB (was a fixed 512 MB). Rendering is CPU bound, so the cost per request stays about the same (512 MB x 99 ms is three times the GB-seconds of 2048 MB x 8 ms). The real numbers come from the first deployment's API check. An application AOT cache was not pursued: the Lambda runtime loads handler classes through its own class loader, which the AOT cache does not cover. SnapStart would need a zip package with a fonts layer instead of the container image.
+- **Release notes**: `CHANGELOG.md` (1.0.0, unreleased) lists the security changes, the behaviour changes users may notice and the new editor. The README warning now names v0.3.1 and older as insecure, and the README documents the GitHub Actions setup and the API check.
+- **Left for the user** (needs an AWS account or repository admin rights):
+  1. Create the role stack and the `dev` GitHub environment, run the Deploy workflow, and read the API check (cold and warm timings).
+  2. Point the VS Code PlantUML extension (`plantuml.server`) at the dev URL and render a few diagrams.
+  3. Compare with the old stack if one is still running (only for the record: the old release should be taken down).
+  4. Merge the pull request, then tag `v1.0.0` on `master`, create the GitHub release from `CHANGELOG.md`, and drop "not tagged yet" from the README warning.
+  5. Repeat step 1 for `production`, with required reviewers on the environment.
 
 ---
 
@@ -275,6 +297,6 @@ Done on 2026-12-21. Decisions: D8 Dependabot (not Renovate), D9 the image scan f
 | 3: Container image and infrastructure | 1 day |
 | 4: New UI | 3 to 4 days |
 | 5: CI and scanning | 1 day (done) |
-| 6: Release | 0.5 day |
+| 6: Release | 0.5 day (prepared; deploy and tag pending) |
 
 Phases 1 to 3 and phase 4 can run in parallel once phase 0 is done.

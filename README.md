@@ -6,11 +6,11 @@
 A serverless UI + API to render [PlantUML](http://plantuml.com) diagrams.
 
 > [!WARNING]
-> **The last release is unmaintained and insecure.** It is built on an old version of PlantUML with known
-> vulnerabilities, such as server-side request forgery (SSRF), reading files and environment variables
-> (including AWS credentials) from the server it runs on. Don't deploy it.
-> This branch modernizes the project: latest PlantUML in its sandbox security profile, current dependencies,
-> Java 25 and AWS SAM. It is not released yet. See [docs/MODERNIZATION_PLAN.md](docs/MODERNIZATION_PLAN.md).
+> **Releases up to v0.3.1 are unmaintained and insecure.** They are built on an old version of PlantUML with
+> known vulnerabilities, such as server-side request forgery (SSRF) and reading files and environment variables
+> (including AWS credentials) from the server they run on. Don't deploy them.
+> The current code (version 1.0.0, not tagged yet) fixes this: latest PlantUML in its sandbox security profile,
+> current dependencies, Java 25 and AWS SAM. See [CHANGELOG.md](CHANGELOG.md) for what changed.
 
 ## Drop in replacement for official PlantUML server
 
@@ -87,8 +87,8 @@ scripts/smoke-test.py plantuml-serverless:local
 
 [`.github/workflows/ci.yml`](.github/workflows/ci.yml) runs on every push and pull request, and every Monday on `master`:
 
-- `cfn-lint` on `template.yml`, `npm audit` and `npm audit signatures` for the UI dependencies
-- `./mvnw verify -Pe2e`: every test above, including the browser tests
+- `cfn-lint` on the CloudFormation templates, `npm audit` and `npm audit signatures` for the UI dependencies
+- `./mvnw verify -Pe2e`: every test above, including the browser tests, then `scripts/api-check.py` against the local API server
 - a Docker build of the image, the smoke test against it, and a [Trivy](https://trivy.dev) scan of its OS packages and
   jars. The scan fails on any vulnerability that has a fix, at any severity. Vulnerabilities without a fix are
   listed in the job log. Accepted exceptions live in [`.trivyignore.yaml`](.trivyignore.yaml), each with a
@@ -145,6 +145,7 @@ Template parameters:
 
 | Parameter | Default | Purpose |
 |---|---|---|
+| `MemorySize` | 2048 | Memory per function in MB. CPU scales with it, and rendering is CPU bound: cold starts take about 6 s at 512 MB and 1.2 s at 2048 MB, at about the same cost per request |
 | `ThrottlingRateLimit` | 50 | Requests per second for the whole API stage |
 | `ThrottlingBurstLimit` | 100 | Burst above the rate limit |
 | `ReservedConcurrency` | 0 (unset) | Reserved and maximum concurrency for each of the 8 functions |
@@ -153,5 +154,46 @@ Template parameters:
 
 Turn on ECR image scanning for the repository SAM creates (or account-wide enhanced scanning) to get
 notified about vulnerabilities found after deployment.
+
+### Deploy from GitHub Actions
+
+[`.github/workflows/deploy.yml`](.github/workflows/deploy.yml) deploys to a GitHub environment with
+short-lived AWS credentials from GitHub's OpenID Connect provider, so no AWS keys are stored in GitHub. Before
+it deploys, it runs the tests, the smoke test and the vulnerability gate on the exact image it pushes. After
+deploying, it checks the live API and runs the browser tests against it. One-time setup per environment:
+
+1. In the AWS account, create a stack from [`deploy/github-deploy-role.yml`](deploy/github-deploy-role.yml).
+   It creates the ECR repository, a role for CloudFormation limited to the service stack's own resources, and
+   the role the workflow assumes, which only jobs in the given GitHub environment of this repository can use.
+   The first stack in an account also creates the GitHub OIDC provider; pass its ARN (`OIDCProviderArn` output)
+   to the next one.
+
+   ```bash
+   aws cloudformation deploy --stack-name plantuml-dev-github --template-file deploy/github-deploy-role.yml \
+     --capabilities CAPABILITY_IAM --parameter-overrides GitHubEnvironment=dev ServiceStackName=plantuml-dev
+   ```
+
+2. In the repository settings, create the GitHub environment (`dev` here) and set its variables from the stack
+   outputs: `AWS_REGION`, `AWS_DEPLOY_ROLE_ARN`, `AWS_CFN_EXECUTION_ROLE_ARN`, `IMAGE_REPOSITORY_URI` and
+   `STACK_NAME`. Optionally set `SAM_PARAMETER_OVERRIDES`, for example `MemorySize=2048 ThrottlingRateLimit=20`.
+3. Add protection rules to the environment: required reviewers, and the branches allowed to deploy. The
+   workflow also refuses to deploy `production` from any branch but `master`.
+4. Run the **Deploy** workflow from the Actions tab and pick the environment.
+
+### Check a deployment
+
+`scripts/api-check.py` checks a deployed API over HTTP: every route, binary PNG responses, security headers,
+gzip and ETags, error responses, and that `%getenv` cannot read the function's environment. Run right after a
+deployment, its first requests show cold start times:
+
+```bash
+scripts/api-check.py https://abc123.execute-api.eu-north-1.amazonaws.com/plantuml
+```
+
+The browser tests run against a deployment too:
+
+```bash
+cd ui && E2E_BASE_URL=https://abc123.execute-api.eu-north-1.amazonaws.com/plantuml/ npx playwright test
+```
 
 The project used to be listed in the AWS Serverless Application Repository. It may come back there later.
