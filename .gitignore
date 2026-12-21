@@ -40,3 +40,6 @@ ui/dist
 
 # Python
 __pycache__/
+ui/node
+ui/test-results
+ui/playwright-report

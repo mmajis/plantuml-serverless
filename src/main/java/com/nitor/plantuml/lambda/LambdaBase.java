@@ -18,6 +18,7 @@ import java.io.OutputStream;
 import java.io.OutputStreamWriter;
 import java.io.Writer;
 import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
 import java.util.Base64;
 import java.util.Collections;
 import java.util.HashMap;
@@ -46,13 +47,6 @@ abstract class LambdaBase {
      * still render.
      */
     static final String SVG_CONTENT_SECURITY_POLICY = "default-src 'none'; style-src 'unsafe-inline'; img-src data:";
-
-    /**
-     * Baseline Content Security Policy for the HTML pages: no framing, no plugins, no base URL
-     * changes. The current pages load scripts from CDNs; the rewritten UI (Phase 4) gets a strict
-     * policy.
-     */
-    static final String HTML_CONTENT_SECURITY_POLICY = "frame-ancestors 'none'; base-uri 'none'; object-src 'none'";
 
     private static final Logger logger = LogManager.getLogger(LambdaBase.class);
     private static final Gson GSON = new Gson();
@@ -147,14 +141,51 @@ abstract class LambdaBase {
         sendJSONResponse(outputStream, GSON.toJson(result), SC_INTERNAL_SERVER_ERROR);
     }
 
-    void sendHTMLResponse(OutputStream outputStream, String htmlResponse, int statusCode,
+    /**
+     * The editor page, with its strict Content-Security-Policy. Sent gzipped when the client accepts
+     * gzip: API Gateway passes the base64 body through as binary, since the binary media
+     * types of the API match every content type.
+     */
+    void sendPageResponse(OutputStream outputStream, JsonObject event, EditorPage page,
                           Map<String, String> headers) throws IOException {
         Map<String, String> allHeaders = new HashMap<>(headers);
         allHeaders.put("Content-Type", "text/html");
-        allHeaders.put("Content-Security-Policy", HTML_CONTENT_SECURITY_POLICY);
+        allHeaders.put("Content-Security-Policy", page.contentSecurityPolicy());
         allHeaders.put("X-Frame-Options", "DENY");
         allHeaders.put("Referrer-Policy", "no-referrer");
-        sendResponse(outputStream, statusCode, allHeaders, htmlResponse, false);
+        allHeaders.put("Vary", "Accept-Encoding");
+        if (acceptsGzip(event)) {
+            allHeaders.put("Content-Encoding", "gzip");
+            sendResponse(outputStream, SC_OK, allHeaders, Base64.getEncoder().encodeToString(page.gzipped()), true);
+        } else {
+            sendResponse(outputStream, SC_OK, allHeaders, page.html(), false);
+        }
+    }
+
+    /** Whether the Accept-Encoding header allows gzip (and does not give it q=0). */
+    static boolean acceptsGzip(JsonObject event) {
+        return getObject(event, "headers").entrySet().stream()
+                .filter(header -> "accept-encoding".equalsIgnoreCase(header.getKey()) && header.getValue().isJsonPrimitive())
+                .flatMap(header -> Arrays.stream(header.getValue().getAsString().split(",")))
+                .anyMatch(LambdaBase::isGzipAllowed);
+    }
+
+    private static boolean isGzipAllowed(String coding) {
+        String[] parts = coding.split(";");
+        if (!"gzip".equalsIgnoreCase(parts[0].trim())) {
+            return false;
+        }
+        for (int i = 1; i < parts.length; i++) {
+            String parameter = parts[i].trim();
+            if (parameter.regionMatches(true, 0, "q=", 0, 2)) {
+                try {
+                    return Double.parseDouble(parameter.substring(2).trim()) > 0;
+                } catch (NumberFormatException e) {
+                    return false;
+                }
+            }
+        }
+        return true;
     }
 
     void sendRedirectResponse(OutputStream outputStream, String redirectPath) throws IOException {

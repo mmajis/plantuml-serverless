@@ -23,6 +23,10 @@
       by default. Run them with: ./mvnw test -DexcludedGroups=none -Dgroups=target-behaviour
     -->
     <excludedGroups>target-behaviour</excludedGroups>
+    <!-- UI toolchain, the Node.js LTS line (also in .nvmrc and ui/package.json) -->
+    <node.version>v26.15.1</node.version>
+    <npm.version>11.21.3</npm.version>
+    <skipTests>false</skipTests>
   </properties>
 
   <dependencyManagement>
@@ -117,12 +121,13 @@
       <resource>
         <directory>src/main/resources</directory>
       </resource>
-      <!-- Web UI, served by UIHandler from the classpath at /ui/index.html. Phase 4 replaces this with a Vite build. -->
+      <!-- The editor page and its CSP hashes, built from ui/ by the frontend-maven-plugin below -->
       <resource>
-        <directory>ui</directory>
+        <directory>ui/dist</directory>
         <targetPath>ui</targetPath>
         <includes>
           <include>index.html</include>
+          <include>csp-hashes.json</include>
         </includes>
       </resource>
     </resources>
@@ -194,6 +199,78 @@
         </executions>
       </plugin>
       <plugin>
+        <!-- Builds the UI in ui/ with a pinned Node.js and npm, installed under ui/node.
+             -Dskip.npm skips the UI build and tests (the page must already be in ui/dist). -->
+        <groupId>com.github.eirslett</groupId>
+        <artifactId>frontend-maven-plugin</artifactId>
+        <version>2.0.2</version>
+        <configuration>
+          <workingDirectory>ui</workingDirectory>
+          <installDirectory>ui</installDirectory>
+          <nodeVersion>${node.version}</nodeVersion>
+          <npmVersion>${npm.version}</npmVersion>
+        </configuration>
+        <executions>
+          <execution>
+            <id>install-node-and-npm</id>
+            <goals>
+              <goal>install-node-and-npm</goal>
+            </goals>
+            <phase>initialize</phase>
+          </execution>
+          <execution>
+            <id>npm-ci</id>
+            <goals>
+              <goal>npm</goal>
+            </goals>
+            <phase>initialize</phase>
+            <configuration>
+              <arguments>ci --no-audit --no-fund</arguments>
+            </configuration>
+          </execution>
+          <execution>
+            <id>npm-build</id>
+            <goals>
+              <goal>npm</goal>
+            </goals>
+            <phase>generate-resources</phase>
+            <configuration>
+              <arguments>run build</arguments>
+            </configuration>
+          </execution>
+          <execution>
+            <id>npm-test</id>
+            <goals>
+              <goal>npm</goal>
+            </goals>
+            <phase>test</phase>
+            <configuration>
+              <arguments>test</arguments>
+              <skip>${skipTests}</skip>
+            </configuration>
+          </execution>
+        </executions>
+      </plugin>
+      <plugin>
+        <!-- Local API server for UI development and the Playwright tests (test scope only):
+             ./mvnw test-compile exec:java@local-api -->
+        <groupId>org.codehaus.mojo</groupId>
+        <artifactId>exec-maven-plugin</artifactId>
+        <version>3.8.0</version>
+        <executions>
+          <execution>
+            <id>local-api</id>
+            <goals>
+              <goal>java</goal>
+            </goals>
+            <configuration>
+              <mainClass>com.nitor.plantuml.contract.LocalApiServer</mainClass>
+              <classpathScope>test</classpathScope>
+            </configuration>
+          </execution>
+        </executions>
+      </plugin>
+      <plugin>
         <groupId>org.apache.maven.plugins</groupId>
         <artifactId>maven-compiler-plugin</artifactId>
         <version>3.16.0</version>
@@ -234,4 +311,32 @@
     </plugins>
   </build>
 
+  <profiles>
+    <profile>
+      <!-- ./mvnw verify -Pe2e also runs the Playwright tests against the local API server.
+           Needs a Chromium for Playwright: cd ui && npx playwright install chromium
+           (or point PLAYWRIGHT_CHROMIUM_PATH at an installed Chromium). -->
+      <id>e2e</id>
+      <build>
+        <plugins>
+          <plugin>
+            <groupId>com.github.eirslett</groupId>
+            <artifactId>frontend-maven-plugin</artifactId>
+            <executions>
+              <execution>
+                <id>npm-e2e</id>
+                <goals>
+                  <goal>npm</goal>
+                </goals>
+                <phase>integration-test</phase>
+                <configuration>
+                  <arguments>run e2e</arguments>
+                </configuration>
+              </execution>
+            </executions>
+          </plugin>
+        </plugins>
+      </build>
+    </profile>
+  </profiles>
 </project>

@@ -135,6 +135,10 @@ def run_case(port, handler, route, source, want_status, want_type, env):
             problems.append("Content-Type %s, wanted %s" % (content_type, want_type))
         if not body:
             problems.append("empty body")
+        if handler in ("UIHandler", "UmlHandler"):
+            policy = (response.get("headers") or {}).get("Content-Security-Policy", "")
+            if "script-src 'sha256-" not in policy:
+                problems.append("editor page without its hash-based Content-Security-Policy")
         if CANARY.encode() in body:
             problems.append("secret from the environment leaked into the response")
 

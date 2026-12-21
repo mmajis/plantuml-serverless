@@ -1,0 +1,42 @@
+[
+  {
+    "source": "@startuml\nBob -> Alice : hello\n@enduml",
+    "javaEncoded": "SyfFKj2rKt3CoKnELR1Io4ZDoSa70000",
+    "browserEncoded": "SoWkIImgAStDuNBAJrBGjLDmpCbCJbMmKiX8pSd9vt98pKifpSq10000"
+  },
+  {
+    "source": "Bob -> Alice : hello",
+    "javaEncoded": "SyfFKj2rKt3CoKnELR1Io4ZDoSa70000",
+    "browserEncoded": "SyfFKj2rKt3CoKnELR1Io4ZDoSa70000"
+  },
+  {
+    "source": "@startuml\nactor Käyttäjä\nKäyttäjä -> Palvelu : Hyvää päivää ☕ 🚀\nnote right: 日本語のテキスト\n@enduml\n",
+    "javaEncoded": "IqmkoIzIy3wyfBAavF2IhCDBk93O2hfs2W69EMMfEQKALWeUbMM7bm052muloOIm7isOgl1X_gm6hhpyabI5eipqZ18hXMVJbpwRi-R5gdcF6zSzRcvxtBJsSTFEnyqT0000",
+    "browserEncoded": "SoWkIImgAStDuKfCBialKl0-lAIofEJmagp3IxYGs0gwTWe1YJbbgJcb2bOA7fLbXvSSNg9GS7X99eJrQCPKXG_pPpLmvUMNf2eKPQPdb5WfF9k-zDcSDIzMpNlSkEvnSzlZfhMFctO-RkxWSaZDIm5P2G00"
+  },
+  {
+    "source": "@startuml\r\nclass Foo\r\nFoo --> Foo : self <&> \"quoted\" 'single' \\backslash\r\n@enduml\r\n",
+    "javaEncoded": "Iyv9B2vMSClFvm9Y1LrTEn1RmKgXE3KdJS56pKv1gR0qloGrHKb1lJWpBpqdLLqX9YanERiOg2y30000",
+    "browserEncoded": "SoWkIImgAStDuULApaaiBbPmoy_dvNBBprVGrRK3SHIi58fJSz8KRDJi59GAI_DBKbEK5DIBC_FISrBL5MAI4fEpYtCIYpDukHnIyrB01W40"
+  },
+  {
+    "source": "@startmindmap\n* root\n** child\n*** grandchild\n@endmindmap",
+    "javaEncoded": "SoWkIImgoStCIybDBE3IKYZApo_Xqj9IICx8p4a1ChGKqeiIyr8WN8TKe3A8KW00",
+    "browserEncoded": "SoWkIImgoStCIybDBE3IKYZApo_Xqj9IICx8p4dXqjBIKaWlIinBWN0TKlDIe4e1"
+  },
+  {
+    "source": "a",
+    "javaEncoded": "ImG0",
+    "browserEncoded": "ImG0"
+  },
+  {
+    "source": "ab",
+    "javaEncoded": "Iqm20000",
+    "browserEncoded": "Iqm20000"
+  },
+  {
+    "source": "abc",
+    "javaEncoded": "IqnA1W00",
+    "browserEncoded": "IqnA1W00"
+  }
+]

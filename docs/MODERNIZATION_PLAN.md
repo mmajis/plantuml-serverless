@@ -114,8 +114,8 @@ Use the latest long-term supported version of every tool, and pin each one in th
 |---|---|---|---|
 | Java | 11 (Lambda `java:11`) | **25 LTS** (**done**): Amazon Corretto 25 in Lambda, any JDK 25 locally and in CI | `java.version` / `maven.compiler.release` in `pom.xml`, `maven-enforcer` `requireJavaVersion [25,)`, `.sdkmanrc`, `lambdacontainer/Dockerfile`, CI `setup-java` |
 | Maven | whatever is installed, no wrapper | **3.9.16** (**done**; latest stable, Maven 4 is still a release candidate) through Maven Wrapper 3.3.4, with the distribution SHA-256 pinned | `.mvn/wrapper/maven-wrapper.properties`, `requireMavenVersion` |
-| Node.js | unpinned (the old build used any `node` on PATH; not needed since Phase 3) | **26 LTS** ("Lithium", 26.15.x) | `.nvmrc`, `engines.node` in `ui/package.json`, CI `setup-node`, `frontend-maven-plugin` `nodeVersion` |
-| npm | unpinned, lockfile v1 | **11.21.x**, the version bundled with Node 26 (npm 12 targets the non-LTS Node line) | `packageManager` and `engines.npm` in `ui/package.json`, lockfile v3 |
+| Node.js | unpinned (the old build used any `node` on PATH) | **26 LTS** ("Lithium", 26.15.1) (**done**) | `.nvmrc`, `engines.node` in `ui/package.json`, CI `setup-node`, `frontend-maven-plugin` `nodeVersion` |
+| npm | unpinned, lockfile v1 | **11.21.3**, the version bundled with Node 26 (npm 12 targets the non-LTS Node line) (**done**) | `packageManager` and `engines.npm` in `ui/package.json`, lockfile v3 |
 | Lambda base image | `public.ecr.aws/lambda/java:11` (Amazon Linux 2) | `public.ecr.aws/lambda/java:25` (Amazon Linux 2023), pinned by digest (**done**) | `lambdacontainer/Dockerfile` |
 | Graphviz | 2.42.3 (2019) | **Removed.** Smetana layout runs inside PlantUML (D3) | n/a |
 | AWS SAM CLI | unpinned | latest release (1.175.0 verified) | `samconfig.toml`, README, CI |
@@ -208,35 +208,34 @@ Done together with Phase 3 on 2026-12-21. 140 tests pass.
 - **Removed**: `serverless.yml` (D1), `serverlessrepo/`, `sam-deploy.sh` (replaced by `samconfig.toml` and README steps), `test.html`, the root `package.json` and lock file (the Serverless Framework dependency and `html-minifier`, which had a high severity ReDoS advisory), `ui/build/build.js` and the stale `ui/package-lock.json`. Maven now copies `ui/index.html` as a resource without minifying it, so the build needs no Node.js until Phase 4. `npm audit` has nothing left to scan.
 - **README**: the build, test, deploy and security sections describe the new setup. The warning now says the last release is insecure and that this branch is not released yet. Phase 6 replaces it.
 
-### Phase 4: New web UI (from scratch)
+### Phase 4: New web UI (from scratch) **(done)**
 
-Delete `ui/` and `src/main/resources/ui/` entirely, then build:
+Done on 2026-12-21. The old `ui/index.html` (Ace, jQuery and Materialize from CDNs, a 1999 deflate implementation) and `umlsource.html` are deleted.
 
-- **Stack**: Vite + TypeScript, no framework, or a small one such as Preact or Lit if the UI grows. CodeMirror 6 as the editor, with a small PlantUML syntax mode. Build output is a single self-contained `index.html` (`vite-plugin-singlefile`) that `UIHandler` serves, so there are no CDN dependencies and the CSP can be strict.
-- **Encoding**: the browser-native `CompressionStream('deflate-raw')` plus PlantUML's base64 alphabet. This replaces the embedded 1999 deflate code and the Web Worker that was never shipped (`rawdeflate.js` is referenced but missing).
-- **Features**:
-  - split view: editor plus live preview, debounced, with a PNG/SVG/TXT switch
-  - inline error display from `/check` (line highlight from `errorLocation`)
-  - copy buttons for image URL, Markdown snippet and encoded string
-  - download PNG/SVG
-  - the diagram stays in the URL (shareable links) and in `localStorage`
-  - light/dark theme, keyboard shortcuts, responsive layout, accessible controls
-  - example diagrams
-- **`/uml/{encoded}`**: stays the same URL. Serve the editor page there too, decode the source on the client and open it in the editor (read-only view plus an "Edit" action). This replaces `umlsource.html` and its string templating.
-- **Build integration**: `frontend-maven-plugin` (or `exec` + `npm ci`) runs the Vite build in `process-resources`, so `mvn package` still produces everything. Commit `ui/package-lock.json`. Keep the devDependency set minimal and audit it in CI.
-- **Tests**: Vitest for the encoder (round trip against Java `TranscoderUtil` fixtures). Playwright for an end-to-end smoke test against `sam local start-api`.
-- **Design**: get a quick design review of the new UI before polishing. Nitor branding is optional, since this is a generic tool.
+- **Stack**: Vite 8, TypeScript 7 and CodeMirror 6, without a UI framework. `vite-plugin-singlefile` builds one HTML file (582 kB, 188 kB gzipped; most of it is CodeMirror, and the Vim bindings add about 120 kB). Node.js 26.15.1 LTS and npm 11.21.3, pinned in `.nvmrc`, `ui/package.json` (`engines`, `packageManager`) and the pom. 60 npm packages, `npm audit` reports 0 vulnerabilities.
+- **Features**: split view with a resizable divider; live preview (debounced) with SVG, PNG and ASCII art; syntax errors from `/check` underlined on their line with a gutter marker (the mapping from `errorLocation` handles sources with and without `@startuml`); status bar with render time, diagram type and the encoded size against the 16 KiB limit; nine examples (sequence, class, activity, component, state, use case, C4 from the standard library, mind map, JSON); copy menu (link, image URL, Markdown, HTML, encoded string, source); download with a file name from the diagram title; zoom (fit, steps, keyboard); light, dark and system themes; Default, Vim and Emacs keybindings; a PlantUML syntax mode with keyword completion and comment toggling; keyboard shortcuts with a help dialog; responsive layout for phones.
+- **Compatibility**: drafts and the keybinding choice saved by the old UI (local storage keys `uml` and `mode`) are picked up. Diagrams over the size limit are not sent. Mind maps and other non-`@startuml` diagrams render without a false syntax error (the UI skips `/check` for them, D4 unchanged on the server).
+- **Encoding**: the browser's `CompressionStream('deflate-raw')` plus PlantUML's base64 alphabet. The decoder also reads `~1` and `~h` forms and the zero padding other encoders leave behind. Fixtures encoded by PlantUML's Java encoder and by the browser are checked in both directions (Vitest and `BrowserEncodingTest`).
+- **`/uml/{encoded}`**: the same page in a read-only mode, with "Open in editor". The page decodes the diagram from its own URL, so no request data goes into the HTML. The handler still rejects undecodable input with 400 and keeps its ETag and cache headers (the ETag now also changes with each UI build). `/` keeps the trailing slash redirect.
+- **Content-Security-Policy**: `default-src 'none'; script-src` and `style-src` with only the SHA-256 hashes of the page's inline script and style (written to `csp-hashes.json` at build time); `img-src 'self' blob: data:; connect-src 'self'; form-action 'none'; frame-ancestors 'none'; base-uri 'none'; object-src 'none'`. Two findings shaped this:
+  - CodeMirror adds `<style>` elements at runtime, which the hash list blocks. The editor now lives in a shadow root, where CodeMirror uses constructable stylesheets instead, which CSP does not restrict.
+  - Chrome's own contenteditable editing writes inline `style` attributes when it merges highlighted lines. The policy allows those through `style-src-attr 'unsafe-inline'`. Scripts and style elements stay hash-only, and the page never inserts markup from outside. The build fails if the HTML contains inline event handlers, `style` attributes or resources from other origins.
+- **Delivery**: `UIHandler` and `UmlHandler` send the page gzipped when the client accepts gzip (base64 body, which API Gateway passes as binary because the binary media types match everything). `/` sends `ETag` and `Cache-Control: no-cache`, so browsers revalidate and get a 304 until the next deployment. This is per route; the API's other responses are unchanged.
+- **Build integration**: `frontend-maven-plugin` 2.0.2 installs Node and npm into `ui/node`, runs `npm ci`, `npm run build` (type check, Vite build, CSP hashes) and Vitest. `./mvnw package` still produces everything. `-Dskip.npm -Dskip.installnodenpm` skips the UI for Java-only work.
+- **Local development**: `LocalApiServer` (test scope) serves the real handlers over HTTP as API Gateway would (`./mvnw test-compile exec:java@local-api`). `npm run dev` forwards API calls to it.
+- **Tests**: Vitest (39) for the encoder, URL handling and error line mapping. Playwright (20) against the local API server with production headers: rendering, live updates, errors, formats, download, every example, copy URLs, shared view, broken links, old drafts, the size limit, Vim mode and help. Every test fails on a CSP violation or page error. They run with `./mvnw verify -Pe2e`. Java: `EditorPageTest` (16) checks that the policy lists exactly the inline script and style hashes, gzip handling, caching and that the shared view contains no request data. The planned Playwright run against `sam local start-api` became the local API server: it needs no Docker and enforces the same headers.
+- **Design review**: checked from screenshots in light and dark, desktop and phone sizes. No separate review was done.
 
 ### Phase 5: Vulnerability scanning and CI
 
 1. GitHub Actions workflow on push and PR:
    - `mvn verify` (unit, contract and security tests)
-   - `npm ci && npm audit --audit-level=low` and Vitest in `ui/`
+   - `npm audit --audit-level=low` in `ui/` (Vitest already runs in `mvn verify`)
    - Docker build plus a **Trivy** scan of the image (OS packages and jars), failing on any fixable HIGH/CRITICAL finding
    - `scripts/smoke-test.py` against the built image
    - Trivy `rootfs` scan of `target/dependency` (the runtime jars) with `--ignorefile .trivyignore.yaml --exit-code 1`, as already run by hand in Phase 1. OWASP Dependency-Check is optional on top (it needs an NVD API key stored as a repository secret).
    - CodeQL for Java and TypeScript
-   - Playwright smoke test against `sam local start-api`
+   - `./mvnw verify -Pe2e` (Playwright, after `npx playwright install --with-deps chromium`)
 2. **Dependabot** (or Renovate) for Maven, npm, Docker base image digests and GitHub Actions, with grouped weekly PRs. A PlantUML release then shows up as a normal PR that has to pass the contract and security suites.
 3. Exit criteria: zero known vulnerabilities reported by Trivy, Dependency-Check and `npm audit` at release time. Any accepted exception is documented with a justification and an expiry date in `.trivyignore.yaml`.
 

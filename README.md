@@ -30,12 +30,24 @@ For example, to have Visual Studio Code PlantUML plugin render using your own se
   (`!include <C4/...>`, themes) still works. The handlers refuse to start if the profile is not active.
 - Encoded diagrams are limited to 16 KiB in the URL and 512 KiB decoded. Longer input gets `400`.
 - Responses carry `X-Content-Type-Options: nosniff`. SVG responses carry a Content Security Policy that
-  blocks scripts. HTML pages can't be framed.
+  blocks scripts. The editor page allows only its own script and style (by hash), can't be framed and
+  never contains data from the request: shared `/uml/` links are decoded in the browser.
 - API Gateway throttles the whole stage (parameters `ThrottlingRateLimit` and `ThrottlingBurstLimit`).
+
+## Editor
+
+The deployment serves an editor at its root URL (`https://<api>/plantuml/`): live preview as SVG, PNG or ASCII art,
+syntax errors marked on their line, examples, Vim and Emacs keybindings, light and dark themes, copy and download.
+The diagram is kept in the URL and in the browser's local storage. "Link to this diagram" gives a
+`/plantuml/uml/<encoded>` link that opens the diagram read-only.
+
+The page loads nothing from other origins. It is one HTML file built from `ui/` (TypeScript, Vite, CodeMirror 6), with a
+Content-Security-Policy that allows only its own script and style, by hash.
 
 ## Build
 
-Requires JDK 25 and Docker. Maven comes with the wrapper.
+Requires JDK 25 and Docker. Maven comes with the wrapper, and it downloads the pinned Node.js (26 LTS) and npm for the
+UI build into `ui/node`.
 
 ```bash
 ./mvnw clean package
@@ -47,7 +59,18 @@ docker build -f lambdacontainer/Dockerfile -t plantuml-serverless:local .
 
 ## Test
 
-`./mvnw test` runs the unit, API contract and security tests (`src/test/java/com/nitor/plantuml/contract/`).
+`./mvnw verify` runs the Java unit, API contract and security tests (`src/test/java/com/nitor/plantuml/contract/`) and the
+UI unit tests (Vitest, `ui/test/`).
+
+The browser tests (Playwright, `ui/e2e/`) run the editor against the real handlers. They need a Chromium for Playwright:
+
+```bash
+cd ui && npx playwright install chromium
+```
+
+```bash
+./mvnw verify -Pe2e
+```
 
 `scripts/smoke-test.py` starts the built image once per handler with the Lambda Runtime Interface Emulator and
 checks each route, including that `%getenv` can't read a secret and that logs come out as JSON:
@@ -55,6 +78,24 @@ checks each route, including that `%getenv` can't read a secret and that logs co
 ```bash
 scripts/smoke-test.py plantuml-serverless:local
 ```
+
+## UI development
+
+Start the handlers on a local API server (http://localhost:8080/plantuml/):
+
+```bash
+./mvnw test-compile exec:java@local-api
+```
+
+In another terminal, start Vite with hot reload on http://localhost:5173/. It forwards API calls to the local server:
+
+```bash
+cd ui && npm ci && npm run dev
+```
+
+Use Node.js 26 (`.nvmrc`) or the copy Maven installed: `export PATH="$PWD/ui/node:$PATH"`.
+`./mvnw package -Dskip.npm -Dskip.installnodenpm` skips the UI build when only Java changed (the page from the
+last build in `ui/dist` is used).
 
 ## Deploy
 
