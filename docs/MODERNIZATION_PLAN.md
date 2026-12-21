@@ -55,7 +55,7 @@ Other behaviour clients may rely on:
 - **UI**: loads jQuery 2.1.1, Materialize 0.97.6 and Ace 1.2.3 from third-party CDNs, with no Subresource Integrity and no CSP. It also embeds a 1999-era JavaScript deflate implementation.
 - **UmlHandler**: builds HTML by string replacement and escapes only `& < >`.
 - **PngHandler `nitorStyle`**: shells out to `bg.sh`, which calls ImageMagick. ImageMagick is not installed in the image, so the feature silently does nothing. Temp files in `/tmp` are never deleted.
-- **Dockerfile**: downloads Graphviz from `www2.graphviz.org` over a URL that no longer works, with no checksum check.
+- **Dockerfile**: downloads the Graphviz source from `www2.graphviz.org` with no checksum check.
 
 ### Bugs to fix on the way (no contract change intended)
 
@@ -112,7 +112,7 @@ Use the latest long-term supported version of every tool, and pin each one in th
 
 | Tool | Today | Target (as of 2026-12-21) | Pinned in |
 |---|---|---|---|
-| Java | 11 (Lambda `java:11`) | **25 LTS**: Amazon Corretto 25 in Lambda, Corretto or Temurin 25 locally and in CI | `maven.compiler.release`, `maven-enforcer` `requireJavaVersion [25,)`, `.sdkmanrc`, CI `setup-java` |
+| Java | 11 (Lambda `java:11`) | **25 LTS** (**done**): Amazon Corretto 25 in Lambda, any JDK 25 locally and in CI | `java.version` / `maven.compiler.release` in `pom.xml`, `maven-enforcer` `requireJavaVersion [25,)`, `.sdkmanrc`, `lambdacontainer/Dockerfile`, CI `setup-java` |
 | Maven | whatever is installed, no wrapper | **3.9.16** (latest stable; Maven 4 is still a release candidate) through Maven Wrapper 3.3.4 | `.mvn/wrapper/maven-wrapper.properties`, `requireMavenVersion` |
 | Node.js | unpinned (the old build used any `node` on PATH) | **26 LTS** ("Lithium", 26.15.x) | `.nvmrc`, `engines.node` in `ui/package.json`, CI `setup-node`, `frontend-maven-plugin` `nodeVersion` |
 | npm | unpinned, lockfile v1 | **11.21.x**, the version bundled with Node 26 (npm 12 targets the non-LTS Node line) | `packageManager` and `engines.npm` in `ui/package.json`, lockfile v3 |
@@ -157,7 +157,7 @@ Tests that fail on the current code are tagged `target-behaviour` and skipped by
 
 1. Add the Maven Wrapper and the toolchain pins from the table above.
 2. `pom.xml`:
-   - Java 25 via `maven.compiler.release`
+   - Java 25 via `maven.compiler.release` (done, together with JUnit 6, `maven-compiler-plugin` 3.16.0, `maven-enforcer-plugin` 3.7.0 and the `java:25` runtime image)
    - `plantuml` 1.2026.10 (GPL artifact, matching this project's GPL-3.0 license). Its runtime dependencies on ELK 0.12.0 and xtext come along transitively.
    - `aws-lambda-java-core` 1.4.1, `aws-lambda-java-events` 3.17.0
    - Logging: `aws-lambda-java-log4j2` 1.6.5 with `log4j-api`/`log4j-core` 2.26.1, replacing log4j 1.x. Use the Lambda JSON log format. Do not log decoded diagram sources in production.

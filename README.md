@@ -24,6 +24,8 @@ For example, to have Visual Studio Code PlantUML plugin render using your own se
 
 ## Build
 
+Requires JDK 25 and Node.js.
+
 - `npm ci`
 - `mvn clean package`
 

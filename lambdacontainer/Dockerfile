@@ -8,9 +8,12 @@ RUN yum groupinstall -y 'Development Tools'
 RUN yum install -y expat-devel
 RUN cd build/graphviz-2.42.3 && pwd && ./configure --enable-static=yes --with-expat=yes && make
 
-FROM public.ecr.aws/lambda/java:11
+FROM public.ecr.aws/lambda/java:25
 
-RUN yum install -y fontconfig && yum clean all
+# The Java 25 base image is Amazon Linux 2023, which uses dnf instead of yum.
+# The Graphviz build stage above stays on Amazon Linux 2 until Graphviz is removed
+# in favour of the Smetana layout engine (docs/MODERNIZATION_PLAN.md, decision D3).
+RUN dnf install -y fontconfig expat && dnf clean all
 
 # Copy function code and runtime dependencies from Maven layout
 COPY --from=dotbuild /var/task/build/graphviz-2.42.3/cmd/dot/dot_static /opt/dot_static
