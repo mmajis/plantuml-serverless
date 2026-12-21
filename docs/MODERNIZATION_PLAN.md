@@ -119,7 +119,7 @@ Use the latest long-term supported version of every tool, and pin each one in th
 | Lambda base image | `public.ecr.aws/lambda/java:11` (Amazon Linux 2) | `public.ecr.aws/lambda/java:25` (Amazon Linux 2023), pinned by digest (**done**) | `lambdacontainer/Dockerfile` |
 | Graphviz | 2.42.3 (2019) | **Removed.** Smetana layout runs inside PlantUML (D3) | n/a |
 | AWS SAM CLI | unpinned | latest release (1.175.0 verified) | `samconfig.toml`, README, CI |
-| GitHub Actions | none | latest major of each action, pinned by commit SHA | `.github/workflows/*` |
+| GitHub Actions | none | latest major of each action, pinned by commit SHA (**done**) | `.github/workflows/*` |
 | Maven plugins, npm devDependencies | old or unpinned | latest (**Maven plugins done**, all lifecycle plugins pinned) | `pom.xml`, `ui/package.json` |
 
 Dependabot (Phase 5) keeps all of these current: Maven, npm, the Docker base image digest and GitHub Actions. Changing Node or Java to a newer LTS stays a deliberate change, not an automatic one.
@@ -226,18 +226,25 @@ Done on 2026-12-21. The old `ui/index.html` (Ace, jQuery and Materialize from CD
 - **Tests**: Vitest (39) for the encoder, URL handling and error line mapping. Playwright (20) against the local API server with production headers: rendering, live updates, errors, formats, download, every example, copy URLs, shared view, broken links, old drafts, the size limit, Vim mode and help. Every test fails on a CSP violation or page error. They run with `./mvnw verify -Pe2e`. Java: `EditorPageTest` (16) checks that the policy lists exactly the inline script and style hashes, gzip handling, caching and that the shared view contains no request data. The planned Playwright run against `sam local start-api` became the local API server: it needs no Docker and enforces the same headers.
 - **Design review**: checked from screenshots in light and dark, desktop and phone sizes. No separate review was done.
 
-### Phase 5: Vulnerability scanning and CI
+### Phase 5: Vulnerability scanning and CI **(done)**
 
-1. GitHub Actions workflow on push and PR:
-   - `mvn verify` (unit, contract and security tests)
-   - `npm audit --audit-level=low` in `ui/` (Vitest already runs in `mvn verify`)
-   - Docker build plus a **Trivy** scan of the image (OS packages and jars), failing on any fixable HIGH/CRITICAL finding
-   - `scripts/smoke-test.py` against the built image
-   - Trivy `rootfs` scan of `target/dependency` (the runtime jars) with `--ignorefile .trivyignore.yaml --exit-code 1`, as already run by hand in Phase 1. OWASP Dependency-Check is optional on top (it needs an NVD API key stored as a repository secret).
-   - CodeQL for Java and TypeScript
-   - `./mvnw verify -Pe2e` (Playwright, after `npx playwright install --with-deps chromium`)
-2. **Dependabot** (or Renovate) for Maven, npm, Docker base image digests and GitHub Actions, with grouped weekly PRs. A PlantUML release then shows up as a normal PR that has to pass the contract and security suites.
-3. Exit criteria: zero known vulnerabilities reported by Trivy, Dependency-Check and `npm audit` at release time. Any accepted exception is documented with a justification and an expiry date in `.trivyignore.yaml`.
+Done on 2026-12-21. Decisions: D8 Dependabot (not Renovate), D9 the image scan fails on any vulnerability that has a fix, at any severity, D10 no OWASP Dependency-Check, D11 a pull request to `master` at the end of the phase.
+
+- **`ci.yml`**, on every push and pull request, weekly on `master` (Mondays) and on demand:
+  - job `verify`: `cfn-lint` 1.64.0 on `template.yml`; Corretto 25; `npm audit --audit-level=low` and `npm audit signatures` with the Node.js that Maven installs; Chromium for Playwright; `./mvnw verify -Pe2e` (Java, Vitest and Playwright tests). Test reports and Playwright traces are uploaded when something fails.
+  - job `image`: Docker build from the `verify` output, `scripts/smoke-test.py`, then Trivy 0.77.0 (release binary with a pinned SHA-256, not the Trivy action). The report step lists every finding, fixable or not, and the accepted exceptions; the gate step fails on any fixable finding. The vulnerability databases are cached for a day.
+  - job `security-report` (only `master`): uploads the Trivy SARIF to code scanning.
+  - The planned separate Trivy scan of `target/dependency` was dropped: the image scan already covers those jars.
+- **`codeql.yml`**: Java (build mode `none`), TypeScript and the workflow files (`actions`), `security-extended` queries, on push, pull request and weekly.
+- **`dependabot.yml`**: weekly updates for Maven, npm (`/ui`), the base image digest (`/lambdacontainer`) and GitHub Actions. PlantUML gets its own pull request; other minor and patch updates are grouped; majors come one by one. Version updates wait 7 days after a release (`cooldown`), except base image digests, which carry security fixes. New major versions of the Lambda Java image and of `@types/node` are ignored, so a new Java or Node.js LTS stays a deliberate change.
+- **Workflow hardening**: every action pinned by commit SHA (Dependabot updates the pins), `permissions: {}` at the top and per-job grants (`security-events: write` only for code scanning uploads), `persist-credentials: false`, no `pull_request_target`, job timeouts, no secrets. `actionlint` 1.7.12 (with shellcheck) and `zizmor` 1.33.1 (pedantic) report nothing.
+- **Not done: Maven dependency submission.** It needs a third-party action with `contents: write`, and adds little: the runtime has 8 jars, Trivy scans them in the image on every change, and the libraries bundled inside the PlantUML jar are invisible to GitHub's dependency graph anyway.
+- **Other files**: `SECURITY.md` (private reporting through GitHub, supported versions, security model), README badges and a CI section, `.dockerignore` reduced to the Maven output (the context no longer includes `ui/node`), Playwright traces on retry in CI.
+- **Gates proven to fail** with the same commands CI runs: a vulnerable npm package (`minimist` 1.2.5), an expired `.trivyignore.yaml` entry (the Guava finding comes back), `log4j-core` 2.14.1 planted in the image (Log4Shell and 7 others), the unpatched base image (54 fixable OS findings, which the Dockerfile's `dnf upgrade` removes), and an inline `<style>` added at runtime (the browser test reports the CSP violation).
+- **First run on GitHub** (empty caches): all jobs green in 3 minutes. `verify` 85 s (164 Java, 39 Vitest and 20 Playwright tests, `npm audit` 0 vulnerabilities, 61 packages with verified registry signatures), `image` 88 s (smoke test 10 of 10, Trivy: 0 findings, 1 suppressed), CodeQL 31 to 78 s per language. The image scan finds nothing apart from the documented Guava exception.
+- **Tools Dependabot does not update** (bump by hand): Node.js and npm (`.nvmrc`, `ui/package.json`, `node.version` and `npm.version` in the pom), Java, the Maven wrapper, `CFN_LINT_VERSION` and `TRIVY_VERSION` with `TRIVY_SHA256` in `ci.yml`, and the SAM CLI.
+- **Repository settings** (need an admin, not done from here): secret scanning, push protection and private vulnerability reporting on; a ruleset on `master` requiring a pull request and the `Build and test`, `Container image` and CodeQL checks; read-only default workflow token; the Actions policy that requires SHA-pinned actions.
+- **Only on `master`**: Dependabot version updates, scheduled runs and code scanning alerts work from the default branch, so they start once this branch is merged. The 100 open Dependabot alerts and 10 old Dependabot pull requests are all for the root `package-lock.json`, which this branch deletes; they should close after the merge.
 
 ### Phase 6: Release
 
@@ -266,7 +273,7 @@ Done on 2026-12-21. The old `ui/index.html` (Ace, jQuery and Materialize from CD
 | 2: Security hardening | 1 day |
 | 3: Container image and infrastructure | 1 day |
 | 4: New UI | 3 to 4 days |
-| 5: CI and scanning | 1 day |
+| 5: CI and scanning | 1 day (done) |
 | 6: Release | 0.5 day |
 
 Phases 1 to 3 and phase 4 can run in parallel once phase 0 is done.
