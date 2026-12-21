@@ -3,11 +3,15 @@ package com.nitor.plantuml.contract;
 import com.sun.net.httpserver.HttpServer;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
-import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.w3c.dom.Document;
+import org.w3c.dom.Element;
+import org.w3c.dom.NamedNodeMap;
+import org.w3c.dom.Node;
+import org.w3c.dom.NodeList;
 
 import java.io.IOException;
 import java.io.OutputStream;
@@ -17,6 +21,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Locale;
 import java.util.UUID;
 import java.util.concurrent.CopyOnWriteArrayList;
 
@@ -33,13 +38,10 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
  * a temporary file, or a local HTTP server that records requests) and checks that the canary never
  * reaches the rendered output and that no request is made.
  *
- * <p>Tests tagged "target-behaviour" fail on the current code (PlantUML 1.2021.16 with its default
- * security profile) and are enabled when Phase 2 of docs/MODERNIZATION_PLAN.md lands.
+ * <p>On PlantUML 1.2021.16 with its default profile, 22 of these failed. They pass because
+ * {@link com.nitor.plantuml.PlantUmlSecurity} runs PlantUML in its SANDBOX profile.
  */
 class SecurityTest {
-
-    /** Fails on the current code; enabled by Phase 2 (security hardening). */
-    private static final String TARGET = "target-behaviour";
 
     private static final String CANARY = "canary-" + UUID.randomUUID();
 
@@ -74,7 +76,6 @@ class SecurityTest {
 
     // ---- environment variables and system properties ----
 
-    @Tag(TARGET)
     @ParameterizedTest(name = "%getenv(\"{0}\")")
     @ValueSource(strings = {"AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN"})
     void getenvCannotReadAwsCredentials(String name) {
@@ -86,7 +87,6 @@ class SecurityTest {
         assertFalse(output.contains(value), "rendered output leaks " + name);
     }
 
-    @Tag(TARGET)
     @ParameterizedTest(name = "%getenv(\"{0}\")")
     @ValueSource(strings = {"HOME", "PATH"})
     void getenvCannotReadOtherEnvironmentVariables(String name) {
@@ -98,7 +98,6 @@ class SecurityTest {
         assertFalse(output.contains("[" + value + "]"), "rendered output leaks " + name);
     }
 
-    @Tag(TARGET)
     @ParameterizedTest(name = "%getenv(\"{0}\")")
     @ValueSource(strings = {"user.dir", "user.home", "java.home"})
     void getenvCannotReadSystemProperties(String name) {
@@ -111,7 +110,6 @@ class SecurityTest {
 
     // ---- local files ----
 
-    @Tag(TARGET)
     @ParameterizedTest(name = "{0} <local file>")
     @ValueSource(strings = {"!include", "!include_many", "!include_once"})
     void includeCannotReadLocalFiles(String directive) throws IOException {
@@ -122,7 +120,6 @@ class SecurityTest {
         assertFalse(output.contains(CANARY), "rendered output contains the local file");
     }
 
-    @Tag(TARGET)
     @Test
     void includesubCannotReadLocalFiles() throws IOException {
         Path file = writeTempFile("sub.puml", "!startsub PART\nBob -> Alice : " + CANARY + "\n!endsub\n");
@@ -141,7 +138,6 @@ class SecurityTest {
         assertFalse(output.contains(CANARY), "rendered output contains the local file");
     }
 
-    @Tag(TARGET)
     @Test
     void fileExistsCannotProbeLocalFiles() throws IOException {
         Path file = writeTempFile("exists.txt", "x");
@@ -151,7 +147,6 @@ class SecurityTest {
         assertFalse(output.contains("[1]") || output.contains("[true]"), "%file_exists can probe the file system");
     }
 
-    @Tag(TARGET)
     @Test
     void imgCannotEmbedLocalFiles() throws IOException {
         Path png = tempDir.resolve("canary.png");
@@ -164,7 +159,6 @@ class SecurityTest {
 
     // ---- network (SSRF) ----
 
-    @Tag(TARGET)
     @ParameterizedTest(name = "{0} <url>")
     @ValueSource(strings = {"!include", "!include_many", "!include_once", "!includeurl"})
     void includeCannotFetchUrls(String directive) {
@@ -186,7 +180,6 @@ class SecurityTest {
         assertFalse(output.contains(CANARY), "rendered output contains the fetched URL");
     }
 
-    @Tag(TARGET)
     @Test
     void imgCannotFetchUrls() {
         String url = baseUrl + "/image.png";
@@ -196,7 +189,6 @@ class SecurityTest {
         assertNoRequestTo(url);
     }
 
-    @Tag(TARGET)
     @Test
     void themeCannotBeFetchedFromUrls() {
         String url = baseUrl + "/themes";
@@ -208,21 +200,20 @@ class SecurityTest {
 
     // ---- script in SVG output ----
 
-    @Tag(TARGET)
     @Test
     void svgLinksCannotRunJavascript() {
-        String svg = svg("Bob -> Alice : [[javascript:alert(document.domain) click me]]");
+        String svg = svg("Bob -> Alice : [[javascript:alert(document.domain) click me]]\n"
+                + "Alice -> Bob : [[ JavaScript:alert(2) spaced]]");
 
-        assertFalse(svg.toLowerCase().contains("javascript:"), "SVG contains a javascript: link");
+        assertNoActiveContent(svg);
     }
 
-    @Tag(TARGET)
     @Test
     void svgTextCannotInjectMarkup() {
-        String svg = svg("Bob -> Alice : <script>alert(1)</script> \" onload=\"alert(2)");
+        String svg = svg("Bob -> Alice : <script>alert(1)</script> \" onload=\"alert(2)\n"
+                + "Alice -> Bob : <img src=x onerror=alert(3)> <svg onload=alert(4)>");
 
-        assertFalse(svg.toLowerCase().contains("<script"), "SVG contains a script element");
-        assertFalse(svg.toLowerCase().contains(" onload=\"alert"), "SVG contains an event handler attribute");
+        assertNoActiveContent(svg);
     }
 
     // ---- bundled resources must keep working in the sandbox ----
@@ -262,6 +253,37 @@ class SecurityTest {
         String path = url.substring(baseUrl.length());
         assertFalse(requests.stream().anyMatch(r -> r.startsWith(path)),
                 "rendering made a request to " + url + "; requests: " + requests);
+    }
+
+    /**
+     * Fails if the SVG contains anything a browser would execute: a script element, an event
+     * handler attribute (on...), or a link whose target is a javascript: URL. Text that merely
+     * looks like markup, or a javascript: string in a title attribute, is inert and allowed.
+     */
+    private static void assertNoActiveContent(String svg) {
+        Document document = RenderContractTest.parseXml(svg.getBytes(StandardCharsets.UTF_8));
+        NodeList elements = document.getElementsByTagName("*");
+        for (int i = 0; i < elements.getLength(); i++) {
+            Element element = (Element) elements.item(i);
+            String elementName = localName(element);
+            assertFalse(elementName.equalsIgnoreCase("script"), "SVG contains a script element");
+            assertFalse(elementName.equalsIgnoreCase("foreignObject"), "SVG contains a foreignObject element");
+            NamedNodeMap attributes = element.getAttributes();
+            for (int j = 0; j < attributes.getLength(); j++) {
+                Node attribute = attributes.item(j);
+                String name = localName(attribute).toLowerCase(Locale.ROOT);
+                String value = attribute.getNodeValue().replaceAll("[\\s\\p{Cntrl}]", "").toLowerCase(Locale.ROOT);
+                assertFalse(name.startsWith("on"), "SVG has an event handler attribute " + attribute);
+                if (name.equals("href") || name.equals("src") || name.equals("action")) {
+                    assertFalse(value.startsWith("javascript:") || value.startsWith("data:text/html"),
+                            "SVG has an executable link " + attribute);
+                }
+            }
+        }
+    }
+
+    private static String localName(Node node) {
+        return node.getLocalName() != null ? node.getLocalName() : node.getNodeName();
     }
 
     /** A valid 1x1 PNG. */

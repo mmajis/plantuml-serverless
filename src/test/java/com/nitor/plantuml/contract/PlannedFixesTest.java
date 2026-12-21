@@ -1,23 +1,18 @@
 package com.nitor.plantuml.contract;
 
-import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-/**
- * Behaviour that docs/MODERNIZATION_PLAN.md changes on purpose. These fail on the current code and
- * are tagged "target-behaviour", which the default build skips. Remove the tag when the fix lands.
- */
+/** Behaviour that docs/MODERNIZATION_PLAN.md changed on purpose in Phase 1. */
 class PlannedFixesTest {
 
     /**
-     * Bug: the render handlers decode the source before their try block, so an undecodable path
-     * escapes as an exception and API Gateway answers 502. /check already answers 400.
+     * Fixed bug: the render handlers used to decode the source outside their try block, so an
+     * undecodable path escaped as an exception and API Gateway answered 502.
      */
-    @Tag("target-behaviour")
     @ParameterizedTest(name = "/{0}")
     @ValueSource(strings = {"png", "img", "svg", "txt", "map", "uml"})
     void undecodableSourceReturns400(String route) {
@@ -32,7 +27,6 @@ class PlannedFixesTest {
      * Decision D2: ?nitorStyle is no longer supported. It is ignored like any unknown query
      * parameter, so old URLs still get the normal PNG.
      */
-    @Tag("target-behaviour")
     @ParameterizedTest(name = "/{0}")
     @ValueSource(strings = {"png", "img"})
     void nitorStyleParameterIsIgnored(String route) {

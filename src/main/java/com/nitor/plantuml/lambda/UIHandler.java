@@ -2,36 +2,38 @@ package com.nitor.plantuml.lambda;
 
 import com.amazonaws.services.lambda.runtime.Context;
 import com.amazonaws.services.lambda.runtime.RequestStreamHandler;
-import org.apache.http.HttpStatus;
-import org.apache.log4j.Logger;
-import org.json.simple.JSONObject;
 
-import java.io.*;
-import java.util.stream.Stream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.nio.charset.StandardCharsets;
+import java.util.Collections;
 
-public class UIHandler extends LambdaBase implements RequestStreamHandler  {
+/** GET /: the editor page. */
+public class UIHandler extends LambdaBase implements RequestStreamHandler {
 
-  private static final Logger logger = Logger.getLogger(UIHandler.class);
-  private static final String CONTENT_CLASSPATH = "/ui/index.html";
+    private static final String CONTENT_CLASSPATH = "/ui/index.html";
 
-  @Override
-  public void handleRequest(InputStream inputStream, OutputStream outputStream, Context context) throws IOException {
-    JSONObject event = parseEvent(inputStream);
-    String path = (String)((JSONObject)event.get("requestContext")).get("path");
-    logger.debug("Path: " + path);
-    if (path != null && !path.endsWith("/")) {
-      sendRedirectResponse(outputStream, path + "/");
-      return;
+    @Override
+    public void handleRequest(InputStream inputStream, OutputStream outputStream, Context context) throws IOException {
+        try {
+            String path = getRequestPath(parseEvent(inputStream));
+            if (path != null && !path.endsWith("/")) {
+                sendRedirectResponse(outputStream, path + "/");
+                return;
+            }
+            sendHTMLResponse(outputStream, loadPage(), SC_OK, Collections.emptyMap());
+        } catch (IOException | RuntimeException e) {
+            sendInternalErrorResponse(outputStream, e);
+        }
     }
 
-    InputStream content = this.getClass().getResourceAsStream(CONTENT_CLASSPATH);
-    BufferedReader br = new BufferedReader(new InputStreamReader((content)));
-    StringBuffer sb = new StringBuffer();
-
-    Stream<String> stream = br.lines();
-    stream.forEach(l -> sb.append(l));
-
-    sendHTMLResponse(outputStream, sb.toString(), String.valueOf(HttpStatus.SC_OK));
-    content.close();
-  }
+    private String loadPage() throws IOException {
+        try (InputStream content = UIHandler.class.getResourceAsStream(CONTENT_CLASSPATH)) {
+            if (content == null) {
+                throw new IOException("Missing resource " + CONTENT_CLASSPATH);
+            }
+            return new String(content.readAllBytes(), StandardCharsets.UTF_8);
+        }
+    }
 }

@@ -24,19 +24,19 @@ For example, to have Visual Studio Code PlantUML plugin render using your own se
 
 ## Build
 
-Requires JDK 25 and Node.js.
+Requires JDK 25 and Node.js. Maven comes with the wrapper.
 
 - `npm ci`
-- `mvn clean package`
+- `./mvnw clean package`
 
 ## Test
 
-`mvn test` runs the API contract tests and the security tests in `src/test/java/com/nitor/plantuml/contract/`.
+`./mvnw test` runs the API contract tests and the security tests in `src/test/java/com/nitor/plantuml/contract/`.
 
-Tests for planned fixes and security hardening that the current code fails are tagged `target-behaviour` and skipped by default. To run only those:
+Tests for planned behaviour that the code doesn't have yet are tagged `target-behaviour` and skipped by default. To run only those:
 
 ```bash
-mvn test -DexcludedGroups=none -Dgroups=target-behaviour
+./mvnw test -DexcludedGroups=none -Dgroups=target-behaviour
 ```
 
 See [docs/MODERNIZATION_PLAN.md](docs/MODERNIZATION_PLAN.md) for the plan.

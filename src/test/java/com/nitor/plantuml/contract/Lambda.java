@@ -1,6 +1,7 @@
 package com.nitor.plantuml.contract;
 
 import com.amazonaws.services.lambda.runtime.RequestStreamHandler;
+import com.nitor.plantuml.PlantUmlSecurity;
 import com.nitor.plantuml.lambda.MapHandler;
 import com.nitor.plantuml.lambda.PngHandler;
 import com.nitor.plantuml.lambda.SvgHandler;
@@ -67,6 +68,7 @@ final class Lambda {
 
     /** Encodes diagram source the way PlantUML clients do (deflate + PlantUML's base64 alphabet). */
     static String encode(String source) {
+        PlantUmlSecurity.enforceSandbox();
         try {
             return TranscoderUtil.getDefaultTranscoder().encode(source);
         } catch (IOException e) {

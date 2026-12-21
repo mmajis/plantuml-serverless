@@ -1,258 +1,194 @@
 package com.nitor.plantuml.lambda;
 
+import com.google.gson.Gson;
+import com.google.gson.JsonElement;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParseException;
+import com.google.gson.JsonParser;
 import com.nitor.plantuml.PlantUmlUtil;
 import com.nitor.plantuml.lambda.exception.StatusCodeException;
-import org.apache.http.HttpStatus;
-import org.apache.log4j.LogManager;
-import org.apache.log4j.Logger;
-import org.apache.log4j.PropertyConfigurator;
-import org.json.simple.JSONObject;
-import org.json.simple.parser.JSONParser;
+import net.sourceforge.plantuml.SourceStringReader;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
 
-import java.awt.*;
-import java.io.BufferedReader;
-import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.io.OutputStream;
 import java.io.OutputStreamWriter;
-import java.net.URL;
-import java.nio.file.FileSystems;
-import java.nio.file.Files;
-import java.nio.file.StandardCopyOption;
-import java.nio.file.attribute.PosixFilePermissions;
+import java.io.Writer;
+import java.nio.charset.StandardCharsets;
 import java.util.Base64;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
-import java.util.Optional;
-import java.util.Properties;
 
 import static com.nitor.plantuml.PlantUmlUtil.NOETAG;
 
-class LambdaBase {
+/**
+ * Shared plumbing for the Lambda handlers: reads API Gateway (REST API) proxy integration events
+ * and writes proxy integration responses.
+ */
+abstract class LambdaBase {
 
-    private static final String ENV_VAR_KEY_STAGE = "stage";
-    private static final String DEFAULT_STAGE = "dev";
-    private static final String GRAPHVIZ_DOT = "GRAPHVIZ_DOT";
-    static final String LAMBDA_TASK_ROOT = "LAMBDA_TASK_ROOT";
-    private static final String DOT_PATH = "/opt/dot_static";
+    static final int SC_OK = 200;
+    static final int SC_MOVED_PERMANENTLY = 301;
+    static final int SC_NOT_MODIFIED = 304;
+    static final int SC_UNPROCESSABLE_ENTITY = 422;
+    static final int SC_INTERNAL_SERVER_ERROR = 500;
+
     static final long DEFAULT_MAX_AGE = 3600;
 
-    private static final Logger logger = Logger.getLogger(LambdaBase.class);
+    private static final Logger logger = LogManager.getLogger(LambdaBase.class);
+    private static final Gson GSON = new Gson();
 
-    static {
-        String stage = Optional.ofNullable(System.getenv(ENV_VAR_KEY_STAGE)).orElse(DEFAULT_STAGE);
-        URL logPropsUrl = LambdaBase.class.getResource(String.format("/log4j-%s.properties", stage));
-        if (logPropsUrl != null) {
-            LogManager.resetConfiguration();
-            PropertyConfigurator.configure(logPropsUrl);
-        }
+    final PlantUmlUtil plantUmlUtil = new PlantUmlUtil();
 
-        if (System.getenv(LAMBDA_TASK_ROOT) == null) {
-            logger.error(String.format("%s environment variable is not set. Rendering without graphviz dot!", LAMBDA_TASK_ROOT));
-        } else {
-            System.setProperty(GRAPHVIZ_DOT, DOT_PATH);
+    /** Renders a diagram, how depends on the route. */
+    @FunctionalInterface
+    interface Renderer {
+        byte[] render(SourceStringReader reader) throws IOException;
+    }
+
+    /**
+     * The common flow of the diagram routes: conditional request (ETag), render, syntax check and
+     * response. The response is 200 with cache headers, or 422 with the rendered error diagram and
+     * no cache headers when PlantUML reports a syntax error.
+     */
+    void handleDiagramRequest(InputStream inputStream, OutputStream outputStream, String typeIdentifier,
+                              DiagramType diagramType, Renderer renderer) throws IOException {
+        try {
+            JsonObject event = parseEvent(inputStream);
+            String encodedUml = getEncodedUml(event);
+            String etag = plantUmlUtil.getEtag(encodedUml, typeIdentifier);
+            if (isMatchingEtag(event, etag)) {
+                send304Response(outputStream);
+                return;
+            }
+            SourceStringReader reader = plantUmlUtil.readDiagram(encodedUml);
+            String base64Response = Base64.getEncoder().encodeToString(renderer.render(reader));
+            SyntaxCheckResult syntaxCheckResult = plantUmlUtil.checkSyntax(encodedUml);
+            if (!syntaxCheckResult.isError()) {
+                sendDiagramResponse(outputStream, base64Response, diagramType, SC_OK,
+                        getCacheHeaders(etag, DEFAULT_MAX_AGE));
+            } else {
+                sendDiagramResponse(outputStream, base64Response, diagramType, SC_UNPROCESSABLE_ENTITY,
+                        Collections.emptyMap());
+            }
+        } catch (StatusCodeException sce) {
+            sendExceptionResponse(outputStream, sce);
+        } catch (IOException | RuntimeException e) {
+            sendInternalErrorResponse(outputStream, e);
         }
-        logger.debug(String.format("GRAPHVIZ_DOT system property: %s", System.getProperty(GRAPHVIZ_DOT)));
     }
 
     Map<String, String> getCacheHeaders(String etag, long maxAge) {
         if (NOETAG.equals(etag)) {
             return Collections.emptyMap();
-        } else {
-            Map<String, String> headers = new HashMap<>();
-            headers.put("ETag", etag);
-            headers.put("Cache-Control", "public, max-age=" + maxAge);
-            return headers;
         }
+        Map<String, String> headers = new HashMap<>();
+        headers.put("ETag", etag);
+        headers.put("Cache-Control", "public, max-age=" + maxAge);
+        return headers;
     }
 
-    boolean isMatchingEtag(JSONObject event, String expectedEtag) {
-        logger.debug(String.format("expected etag %s -> event: %s", expectedEtag, event.toJSONString()));
-        return expectedEtag != null && !NOETAG.equals(expectedEtag) && getJSONObject(event, "headers")
-                .entrySet().stream().anyMatch(pair ->
-                        "if-none-match".equalsIgnoreCase(pair.getKey()) && expectedEtag.equals(pair.getValue()));
+    boolean isMatchingEtag(JsonObject event, String expectedEtag) {
+        if (expectedEtag == null || NOETAG.equals(expectedEtag)) {
+            return false;
+        }
+        return getObject(event, "headers").entrySet().stream().anyMatch(header ->
+                "if-none-match".equalsIgnoreCase(header.getKey())
+                        && header.getValue().isJsonPrimitive()
+                        && expectedEtag.equals(header.getValue().getAsString()));
     }
 
-    @SuppressWarnings("unchecked")
-    void send304Response(OutputStream outputStream, Map<String, String> headers) throws IOException {
-        JSONObject responseJson = new JSONObject();
-
-        JSONObject headerJson = new JSONObject();
-        headerJson.putAll(headers);
-        headerJson.put("Access-Control-Allow-Origin", "*");
-
-        responseJson.put("statusCode", "304");
-        responseJson.put("headers", headerJson);
-
-        internalSendResponse(outputStream, responseJson);
-    }
-
-    void sendOKDiagramResponse(OutputStream outputStream, String base64Response, DiagramType diagramType) throws IOException {
-        sendOKDiagramResponse(outputStream, base64Response, diagramType, Collections.emptyMap());
-    }
-
-    void sendOKDiagramResponse(OutputStream outputStream, String base64Response,
-                               DiagramType diagramType, Map<String, String> headers) throws IOException {
-        sendDiagramResponse(outputStream, base64Response, diagramType, String.valueOf(HttpStatus.SC_OK), headers);
+    void send304Response(OutputStream outputStream) throws IOException {
+        sendResponse(outputStream, SC_NOT_MODIFIED, Collections.emptyMap(), null, false);
     }
 
     void sendDiagramResponse(OutputStream outputStream, String base64Response, DiagramType diagramType,
-                             String statusCode) throws IOException {
-        sendDiagramResponse(outputStream, base64Response, diagramType, statusCode, Collections.emptyMap());
+                             int statusCode, Map<String, String> headers) throws IOException {
+        Map<String, String> allHeaders = new HashMap<>(headers);
+        allHeaders.put("Content-Type", diagramType.getMimeType());
+        sendResponse(outputStream, statusCode, allHeaders, base64Response, true);
     }
 
-    @SuppressWarnings("unchecked")
-    void sendDiagramResponse(OutputStream outputStream, String base64Response, DiagramType diagramType,
-                             String statusCode, Map<String, String> headers) throws IOException {
-        JSONObject responseJson = new JSONObject();
-
-        JSONObject headerJson = new JSONObject();
-        headerJson.putAll(headers);
-        headerJson.put("Access-Control-Allow-Origin", "*");
-        headerJson.put("Content-Type", diagramType.getMimeType());
-
-        responseJson.put("statusCode", statusCode);
-        responseJson.put("headers", headerJson);
-        responseJson.put("body", base64Response);
-        responseJson.put("isBase64Encoded", true);
-
-        internalSendResponse(outputStream, responseJson);
-    }
-
-    void sendOKJSONResponse(OutputStream outputStream, String base64Response) throws IOException {
-        sendOKJSONResponse(outputStream, base64Response, Collections.emptyMap());
-    }
-
-    @SuppressWarnings("unchecked")
-    void sendOKJSONResponse(OutputStream outputStream, String base64Response, Map<String, String> headers) throws IOException {
-        sendJSONResponse(outputStream, base64Response, String.valueOf(HttpStatus.SC_OK), headers);
+    void sendJSONResponse(OutputStream outputStream, String json, int statusCode) throws IOException {
+        String base64Response = Base64.getEncoder().encodeToString(json.getBytes(StandardCharsets.UTF_8));
+        sendResponse(outputStream, statusCode, Map.of("Content-Type", "application/json"), base64Response, true);
     }
 
     void sendExceptionResponse(OutputStream outputStream, StatusCodeException statusCodeException) throws IOException {
-        sendExceptionResponse(outputStream, statusCodeException, Collections.emptyMap());
+        sendJSONResponse(outputStream, statusCodeException.getMessage(), statusCodeException.getStatusCode());
     }
 
-    void sendExceptionResponse(OutputStream outputStream, StatusCodeException statusCodeException,
-                               Map<String, String> headers) throws IOException {
-        String base64Response = Base64.getEncoder().encodeToString(statusCodeException.getMessage().getBytes());
-        sendJSONResponse(outputStream, base64Response, statusCodeException.getStatusCode(), headers);
+    void sendInternalErrorResponse(OutputStream outputStream, Exception e) throws IOException {
+        logger.error("Request failed", e);
+        SyntaxCheckResult result = new SyntaxCheckResult(true, PlantUmlUtil.DIAGRAM_TYPE_UNKNOWN, "0",
+                List.of("Internal error while rendering the diagram"));
+        sendJSONResponse(outputStream, GSON.toJson(result), SC_INTERNAL_SERVER_ERROR);
     }
 
-    void sendJSONResponse(OutputStream outputStream, String base64Response, String statusCode) throws IOException {
-        sendJSONResponse(outputStream, base64Response, statusCode, Collections.emptyMap());
-    }
-
-    void sendJSONResponse(OutputStream outputStream, String base64Response,
-                          String statusCode, Map<String, String> headers) throws IOException {
-        JSONObject responseJson = new JSONObject();
-
-        JSONObject headerJson = new JSONObject();
-        headerJson.putAll(headers);
-        headerJson.put("Access-Control-Allow-Origin", "*");
-        headerJson.put("Content-Type", "application/json");
-
-        responseJson.put("statusCode", statusCode);
-        responseJson.put("headers", headerJson);
-        responseJson.put("body", base64Response);
-        responseJson.put("isBase64Encoded", true);
-
-        internalSendResponse(outputStream, responseJson);
-    }
-
-    void sendHTMLResponse(OutputStream outputStream, String htmlResponse, String statusCode) throws IOException {
-        sendHTMLResponse(outputStream, htmlResponse, statusCode, Collections.emptyMap());
-    }
-
-    void sendHTMLResponse(OutputStream outputStream, String htmlResponse,
-                          String statusCode, Map<String, String> headers) throws IOException {
-        JSONObject responseJson = new JSONObject();
-
-        JSONObject headerJson = new JSONObject();
-        headerJson.putAll(headers);
-        headerJson.put("Access-Control-Allow-Origin", "*");
-        headerJson.put("Content-Type", "text/html");
-
-        responseJson.put("statusCode", statusCode);
-        responseJson.put("headers", headerJson);
-        responseJson.put("body", htmlResponse);
-        responseJson.put("isBase64Encoded", false);
-
-        internalSendResponse(outputStream, responseJson);
+    void sendHTMLResponse(OutputStream outputStream, String htmlResponse, int statusCode,
+                          Map<String, String> headers) throws IOException {
+        Map<String, String> allHeaders = new HashMap<>(headers);
+        allHeaders.put("Content-Type", "text/html");
+        sendResponse(outputStream, statusCode, allHeaders, htmlResponse, false);
     }
 
     void sendRedirectResponse(OutputStream outputStream, String redirectPath) throws IOException {
-        sendRedirectResponse(outputStream, redirectPath, Collections.emptyMap());
+        sendResponse(outputStream, SC_MOVED_PERMANENTLY, Map.of("Location", redirectPath), null, false);
     }
 
-    void sendRedirectResponse(OutputStream outputStream, String redirectPath,
-                              Map<String, String> headers) throws IOException {
-        JSONObject responseJson = new JSONObject();
+    private void sendResponse(OutputStream outputStream, int statusCode, Map<String, String> headers,
+                              String body, boolean isBase64Encoded) throws IOException {
+        JsonObject headerJson = new JsonObject();
+        headers.forEach(headerJson::addProperty);
+        headerJson.addProperty("Access-Control-Allow-Origin", "*");
 
-        JSONObject headerJson = new JSONObject();
-        headerJson.putAll(headers);
-        headerJson.put("Access-Control-Allow-Origin", "*");
-        headerJson.put("Location", redirectPath);
-
-        responseJson.put("statusCode", HttpStatus.SC_MOVED_PERMANENTLY);
-        responseJson.put("headers", headerJson);
-        responseJson.put("isBase64Encoded", false);
-
-        internalSendResponse(outputStream, responseJson);
-    }
-
-    private void internalSendResponse(OutputStream outputStream, JSONObject responseJson) throws IOException {
-        logger.debug(responseJson.toJSONString());
-        OutputStreamWriter writer = new OutputStreamWriter(outputStream, "UTF-8");
-        writer.write(responseJson.toJSONString());
-        writer.close();
-    }
-
-    @SuppressWarnings("unchecked")
-    Map<String, Object> getJSONObject(JSONObject parent, String key) {
-        Object value = parent.get(key);
-        Map<String, Object> map = new HashMap<>();
-        if (value instanceof JSONObject) {
-            map.putAll((JSONObject) value);
+        JsonObject responseJson = new JsonObject();
+        responseJson.addProperty("statusCode", statusCode);
+        responseJson.add("headers", headerJson);
+        if (body != null) {
+            responseJson.addProperty("body", body);
         }
-        return map;
-    }
+        responseJson.addProperty("isBase64Encoded", isBase64Encoded);
 
-    String getEncodedUml(JSONObject event) throws IOException {
-        if (event.get("pathParameters") != null) {
-            JSONObject pps = (JSONObject) event.get("pathParameters");
-            if (pps.get("encodedUml") == null) {
-                handleInputError(null);
-            }
-            return (String) pps.get("encodedUml");
+        String json = GSON.toJson(responseJson);
+        logger.debug("Response: status {}, headers {}", statusCode, headerJson);
+        try (Writer writer = new OutputStreamWriter(outputStream, StandardCharsets.UTF_8)) {
+            writer.write(json);
         }
-        return null;
     }
 
-    boolean isNitorStyle(JSONObject event) {
-        JSONObject qsp;
-        if ((event == null) || (qsp = (JSONObject) event.get("queryStringParameters")) == null) {
-            return false;
-        }
-        return qsp.get("nitorStyle") != null;
-    }
-
-    JSONObject parseEvent(InputStream inputStream) {
-        BufferedReader reader = new BufferedReader(new InputStreamReader(inputStream));
-        final JSONParser parser = new JSONParser();
+    JsonObject parseEvent(InputStream inputStream) {
         try {
-            JSONObject event = (JSONObject) parser.parse(reader);
-            logger.debug(event.toJSONString());
-            return event;
-        } catch (Exception e) {
-            handleInputError(e);
+            JsonElement event = JsonParser.parseReader(new InputStreamReader(inputStream, StandardCharsets.UTF_8));
+            if (!event.isJsonObject()) {
+                throw new IllegalArgumentException("Event is not a JSON object");
+            }
+            return event.getAsJsonObject();
+        } catch (JsonParseException e) {
+            throw new IllegalArgumentException("Could not parse event", e);
         }
-        return null;
     }
 
-    private void handleInputError(Exception e) {
-        throw new IllegalArgumentException("Could not parse parameters", e);
+    /** The {encodedUml} path parameter, or null when the event has none. */
+    String getEncodedUml(JsonObject event) {
+        JsonElement value = getObject(event, "pathParameters").get("encodedUml");
+        return value != null && value.isJsonPrimitive() ? value.getAsString() : null;
+    }
+
+    /** The request path including the stage, or null when the event has none. */
+    String getRequestPath(JsonObject event) {
+        JsonElement value = getObject(event, "requestContext").get("path");
+        return value != null && value.isJsonPrimitive() ? value.getAsString() : null;
+    }
+
+    /** A child object of the event; empty when it is missing or null. */
+    static JsonObject getObject(JsonObject parent, String key) {
+        JsonElement value = parent.get(key);
+        return value != null && value.isJsonObject() ? value.getAsJsonObject() : new JsonObject();
     }
 }

@@ -92,13 +92,13 @@ One note: outside `INSECURE`, `%getenv` can still read variables whose names sta
 
 | # | Decision | Recommendation |
 |---|---|---|
-| D1 | **Deployment tooling.** Serverless Framework v2 and v3 are end of life. v4 needs a paid license for organizations above USD 2M revenue, and it accounts for most of the npm vulnerabilities. | Drop `serverless.yml` and `package.json` at the root. Keep **AWS SAM** as the only deployment path. (CDK is the alternative if we want to grow the infrastructure later.) |
+| D1 | ~~Deployment tooling~~ | **Decided: AWS SAM only.** `serverless.yml` and the Serverless Framework npm dependency are removed in Phase 3. |
 | D2 | ~~`?nitorStyle`~~ | **Decided: drop support.** The parameter is ignored like any unknown query parameter, so old URLs still return a normal PNG. `bg.sh`, `bg.png` and the process execution are removed. |
 | D3 | ~~Layout engine~~ | **Decided: Smetana** (PlantUML's built-in pure Java port of Graphviz). No native `dot` binary in the image. |
 | D4 | ~~Status codes~~ | **Decided: keep as is for now.** Valid non-`@startuml` diagrams keep returning 422. The contract tests record the current behaviour. |
 | D5 | ~~Java version~~ | Decided: latest LTS everywhere. See section 3, toolchain. |
 | D6 | ~~UI hosting~~ | **Decided: keep serving the UI from the UIHandler Lambda at `/`**, as a single self-contained HTML file. |
-| D7 | **What `/map` returns.** Found in Phase 0: it has never returned an image map. It returns PlantUML's one-line diagram description (for example `(2 participants)`), because the handler uses `DiagramDescription.getDescription()`. The official PlantUML server returns a cmapx `<map>` there. | Open. Either keep it as is (strict compatibility), or return a real cmapx like the official server (a fix, but it changes the response body). |
+| D7 | ~~What `/map` returns~~ | **Decided: keep the current response.** Found in Phase 0: `/map` has never returned an image map; it returns PlantUML's one-line diagram description (for example `(2 participants)`). `MapContractTest` keeps it that way. |
 
 ---
 
@@ -113,14 +113,14 @@ Use the latest long-term supported version of every tool, and pin each one in th
 | Tool | Today | Target (as of 2026-12-21) | Pinned in |
 |---|---|---|---|
 | Java | 11 (Lambda `java:11`) | **25 LTS** (**done**): Amazon Corretto 25 in Lambda, any JDK 25 locally and in CI | `java.version` / `maven.compiler.release` in `pom.xml`, `maven-enforcer` `requireJavaVersion [25,)`, `.sdkmanrc`, `lambdacontainer/Dockerfile`, CI `setup-java` |
-| Maven | whatever is installed, no wrapper | **3.9.16** (latest stable; Maven 4 is still a release candidate) through Maven Wrapper 3.3.4 | `.mvn/wrapper/maven-wrapper.properties`, `requireMavenVersion` |
+| Maven | whatever is installed, no wrapper | **3.9.16** (**done**; latest stable, Maven 4 is still a release candidate) through Maven Wrapper 3.3.4, with the distribution SHA-256 pinned | `.mvn/wrapper/maven-wrapper.properties`, `requireMavenVersion` |
 | Node.js | unpinned (the old build used any `node` on PATH) | **26 LTS** ("Lithium", 26.15.x) | `.nvmrc`, `engines.node` in `ui/package.json`, CI `setup-node`, `frontend-maven-plugin` `nodeVersion` |
 | npm | unpinned, lockfile v1 | **11.21.x**, the version bundled with Node 26 (npm 12 targets the non-LTS Node line) | `packageManager` and `engines.npm` in `ui/package.json`, lockfile v3 |
 | Lambda base image | `public.ecr.aws/lambda/java:11` (Amazon Linux 2) | `public.ecr.aws/lambda/java:25` (Amazon Linux 2023), pinned by digest | `lambdacontainer/Dockerfile` |
 | Graphviz | 2.42.3 (2019) | **Removed.** Smetana layout runs inside PlantUML (D3) | n/a |
 | AWS SAM CLI | unpinned | latest release at implementation time | README, CI |
 | GitHub Actions | none | latest major of each action, pinned by commit SHA | `.github/workflows/*` |
-| Maven plugins, npm devDependencies | old or unpinned | latest | `pom.xml`, `ui/package.json` |
+| Maven plugins, npm devDependencies | old or unpinned | latest (**Maven plugins done**, all lifecycle plugins pinned) | `pom.xml`, `ui/package.json` |
 
 Dependabot (Phase 5) keeps all of these current: Maven, npm, the Docker base image digest and GitHub Actions. Changing Node or Java to a newer LTS stays a deliberate change, not an automatic one.
 
@@ -153,51 +153,56 @@ Tests that fail on the current code are tagged `target-behaviour` and skipped by
 - `mvn test`: contract tests plus the security tests that already pass.
 - `mvn test -DexcludedGroups=none -Dgroups=target-behaviour`: only the tagged tests (30, all failing today).
 
-### Phase 1: Java and dependency upgrade
+### Phase 1: Java and dependency upgrade **(done)**
 
-1. Add the Maven Wrapper and the toolchain pins from the table above.
-2. `pom.xml`:
-   - Java 25 via `maven.compiler.release` (done, together with JUnit 6, `maven-compiler-plugin` 3.16.0, `maven-enforcer-plugin` 3.7.0 and the `java:25` runtime image)
-   - `plantuml` 1.2026.10 (GPL artifact, matching this project's GPL-3.0 license). Its runtime dependencies on ELK 0.12.0 and xtext come along transitively.
-   - `aws-lambda-java-core` 1.4.1, `aws-lambda-java-events` 3.17.0
-   - Logging: `aws-lambda-java-log4j2` 1.6.5 with `log4j-api`/`log4j-core` 2.26.1, replacing log4j 1.x. Use the Lambda JSON log format. Do not log decoded diagram sources in production.
-   - `gson` 2.15.0 as the only JSON library
-   - `jlatexmath` 1.0.7 (already the latest), for `<math>`/`<latex>`
-   - **Remove**: `cxf-rt-frontend-jaxrs`, `json-simple`, `httpcore`, `aws-lambda-java-log4j`. Also remove `batik-all` once a math-in-SVG test confirms PlantUML no longer needs it (the new jar has no Batik references).
-   - Plugins on their latest versions: `maven-compiler`, `maven-surefire`, `maven-dependency`, `maven-enforcer` (require Java 25, ban duplicate classes and known-bad artifacts), `versions-maven-plugin`.
-3. Refactor `LambdaBase` to use the typed `APIGatewayProxyRequestEvent`/`APIGatewayProxyResponseEvent` from `aws-lambda-java-events` instead of hand-built JSON. Handler class names and the `handleRequest` entry points stay the same, so `template.yml` keeps working.
-4. Fix the two compile breaks and the bugs listed in section 1.
-5. Make Smetana the default layout for every diagram (D3), without shifting line numbers in `/check` results or error images. Prefer PlantUML's config lines (`SourceStringReader` with a config list) over editing the source. Users can no longer pick Graphviz with `!pragma layout`, since there is no `dot` binary.
-6. Run the Phase 0 tests. The contract tests must pass unchanged. Remove the `target-behaviour` tag from `PlannedFixesTest.undecodableSourceReturns400`.
+What changed:
+
+- **Toolchain**: Java 25, Maven Wrapper (Maven 3.9.16 with a pinned SHA-256), every Maven plugin pinned to its latest version. `maven-enforcer` requires Java 25 and Maven 3.9.16, plugin versions and dependency convergence.
+- **PlantUML 1.2026.10**. The two API breaks are fixed (`LineLocation` moved, `getUmlDiagramType()` became `getDiagramType()`, same values).
+- **Dependencies** (runtime classpath went from 73 jars to 8):
+  - kept and updated: `aws-lambda-java-core` 1.4.1, `gson` 2.15.0
+  - logging: Log4j 1.x replaced by `aws-lambda-java-log4j2` 1.6.5 with Log4j 2.26.1. TEXT or JSON format and the log level follow the function's Lambda logging configuration. Diagram sources are only logged at DEBUG level.
+  - removed: `cxf-rt-frontend-jaxrs`, `json-simple`, `httpcore`, `aws-lambda-java-log4j`, `batik-all`, `jlatexmath`
+  - not added: `aws-lambda-java-events`. The handlers read and write the proxy JSON with Gson, so the typed event classes would only add a dependency.
+  - PlantUML's transitive dependencies are excluded. Its jar already bundles ELK, EMF, Xtext, Guava, jlatexmath and OpenPDF, and the separate jars were duplicate copies of the same classes. `LayoutTest` and `MathTest` check that ELK layout and math still render.
+- **Code**: the six handlers share one request flow in `LambdaBase` (ETag, render, syntax check, response). Class names and `handleRequest` entry points are unchanged, so `template.yml` needs no change.
+- **Bug fixes**:
+  - an undecodable path returns 400 JSON on every route (it used to escape as an exception, so API Gateway answered 502)
+  - unexpected rendering failures return 500 JSON instead of crashing the invocation
+  - `UIHandler` no longer fails on events without `requestContext`
+  - `/uml` also escapes quotes and template placeholders
+- **Smetana by default** (D3) through a PlantUML config line (`!pragma layout smetana`). Error line numbers are unchanged. One cosmetic side effect: PlantUML's error image echoes the config line after `@startuml`. Users can still choose `!pragma layout elk`.
+- **Moved forward from Phase 2 and 3**:
+  - **SANDBOX security profile** (`PlantUmlSecurity`), pinned before any PlantUML class loads; startup fails if any other profile is active. This was needed now: PlantUML 1.2026.10 supports `%load_json`, and under the default profile it read local files, which the old version could not. A Phase 0 security test caught this regression.
+  - `?nitorStyle`, `bg.sh`, `bg.png` and the process execution are removed (D2).
+  - The Graphviz build stage is removed from the Dockerfile. The image is a single stage on `lambda/java:25` with `fontconfig` and `dejavu-sans-fonts` (both confirmed in the Amazon Linux 2023 repository). The image has not been built yet: there was no Docker daemon in the environment.
+- **Tests**: 118 pass, none tagged `target-behaviour`. All 26 security tests pass. The two SVG tests now parse the SVG and look for active content (script elements, `on*` attributes, `javascript:` links). Matching strings had flagged inert text and title attributes.
+- **Vulnerability scan** (Trivy 0.77.0 on the runtime jars): one finding, CVE-2026-102554 (HIGH) in the Guava copy bundled inside the PlantUML jar. It can't be upgraded without repackaging PlantUML, and the vulnerable code path (Java deserialization of an attacker-controlled stream) is not reachable from a request. It is recorded in `.trivyignore.yaml` with the justification and an expiry date of 2027-03-31. Remove it when PlantUML ships Guava 33.7.2 or later.
 
 ### Phase 2: Security hardening
 
-1. **Pin the PlantUML security profile** in a static initializer that runs before any PlantUML class loads:
-   `System.setProperty("PLANTUML_SECURITY_PROFILE", "SANDBOX")`. Also set it as a Lambda environment variable in `template.yml`.
-   At startup, assert that `SecurityUtils.getSecurityProfile() == SANDBOX` and fail cold start otherwise (fail closed).
+Already done in Phase 1: the SANDBOX profile with a fail-closed startup check, removal of process execution, and all security tests passing. Remaining:
+
+1. Set `PLANTUML_SECURITY_PROFILE=SANDBOX` as a Lambda environment variable in `template.yml` too (defence in depth; the code already enforces it).
 2. Leave `PLANTUML_ALLOW_JAVASCRIPT_IN_LINK` unset. Keep `PLANTUML_LIMIT_SIZE` at its default or lower.
 3. **Response headers**, added without changing existing ones:
    - all responses: `X-Content-Type-Options: nosniff`
    - SVG: `Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; img-src data:`, so an SVG opened directly in a browser cannot run script in the API's origin
    - HTML: a strict CSP, `frame-ancestors 'none'`, `Referrer-Policy: no-referrer`
-4. **Remove process execution**: delete `bg.sh`, the `ProcessBuilder` call and the `/tmp` file handling (D2). Remove the tag from `PlannedFixesTest.nitorStyleParameterIsIgnored`.
-5. **Input limits**: reject encoded payloads over a fixed size (for example 64 KB) with 400. Lower the Lambda timeout from 30 s to about 15 s.
-6. **Abuse and cost protection** in `template.yml`: API Gateway stage throttling (rate and burst) and reserved concurrency on the render functions. Optionally add an AWS WAF rate-based rule as a parameter.
-7. **IAM**: keep the function roles at basic logging permissions only, and set log retention (30 days, as the Serverless config had).
-8. Remove `/uml` server-side templating (see Phase 4). The page decodes the source on the client instead, so no user content is ever inserted into server-generated HTML.
-9. Remove the `target-behaviour` tag from every `SecurityTest` case. All of them must pass, and no test may remain tagged.
+4. **Input limits**: reject encoded payloads over a fixed size (for example 64 KB) with 400. Lower the Lambda timeout from 30 s to about 15 s.
+5. **Abuse and cost protection** in `template.yml`: API Gateway stage throttling (rate and burst) and reserved concurrency on the render functions. Optionally add an AWS WAF rate-based rule as a parameter.
+6. **IAM**: keep the function roles at basic logging permissions only, and set log retention (30 days, as the Serverless config had).
+7. Remove `/uml` server-side templating (see Phase 4). The page decodes the source on the client instead, so no user content is ever inserted into server-generated HTML.
 
 ### Phase 3: Container image and infrastructure
 
-1. `lambdacontainer/Dockerfile`:
-   - A single stage on `public.ecr.aws/lambda/java:25`, pinned by digest. Install only `fontconfig` and the fonts we need. No Graphviz build stage (D3).
-   - Remove the `GRAPHVIZ_DOT` / `/opt/dot_static` handling from `LambdaBase`. Add a test that class, component and state diagrams render with Smetana and that no external process is started.
+1. `lambdacontainer/Dockerfile`: pin the base image by digest. Build the image and run the test suite's routes against it locally (`sam local start-api`). The single-stage Smetana image itself was done in Phase 1.
 2. `template.yml`:
    - Remove the `AWS::ServerlessRepo::Application` metadata. Delete `serverlessrepo/`.
    - Define the ECR repository in the stack, with scan on push / Amazon Inspector enhanced scanning and immutable tags. This removes the manual `aws ecr create-repository` step.
-   - Set environment variables (`stage`, `PLANTUML_SECURITY_PROFILE`), log groups with retention, throttling and outputs.
+   - Set environment variables (`PLANTUML_SECURITY_PROFILE`), log groups with retention, throttling and outputs. Set the logging configuration (JSON format, INFO level).
    - Keep the REST API, paths and `x-amazon-apigateway-binary-media-types: */*` exactly as they are, so the public API is unchanged.
-3. Delete `serverless.yml`, the root `package.json`/`package-lock.json` and `test.html` (it uses removed HTML Imports and an old endpoint). Rewrite `sam-deploy.sh` against the new template (no jar check, no separate ECR login step where `sam deploy --resolve-image-repos` is enough).
+3. Delete `serverless.yml` (D1), the Serverless Framework dependency in the root `package.json` and `test.html` (it uses removed HTML Imports and an old endpoint). The root `package.json` goes away completely with the old UI in Phase 4. Rewrite `sam-deploy.sh` against the new template (no jar check, no separate ECR login step where `sam deploy --resolve-image-repos` is enough).
 4. Replace the README's "unmaintained" warning with accurate security notes once the work ships.
 
 ### Phase 4: New web UI (from scratch)
@@ -225,11 +230,11 @@ Delete `ui/` and `src/main/resources/ui/` entirely, then build:
    - `mvn verify` (unit, contract and security tests)
    - `npm ci && npm audit --audit-level=low` and Vitest in `ui/`
    - Docker build plus a **Trivy** scan of the image (OS packages and jars), failing on any fixable HIGH/CRITICAL finding
-   - **OWASP Dependency-Check** or Trivy `fs` scan of the Maven dependency tree (Dependency-Check needs an NVD API key stored as a repository secret)
+   - Trivy `rootfs` scan of `target/dependency` (the runtime jars) with `--ignorefile .trivyignore.yaml --exit-code 1`, as already run by hand in Phase 1. OWASP Dependency-Check is optional on top (it needs an NVD API key stored as a repository secret).
    - CodeQL for Java and TypeScript
    - Playwright smoke test against `sam local start-api`
 2. **Dependabot** (or Renovate) for Maven, npm, Docker base image digests and GitHub Actions, with grouped weekly PRs. A PlantUML release then shows up as a normal PR that has to pass the contract and security suites.
-3. Exit criteria: zero known vulnerabilities reported by Trivy, Dependency-Check and `npm audit` at release time. Any accepted exception is documented with a justification and an expiry date.
+3. Exit criteria: zero known vulnerabilities reported by Trivy, Dependency-Check and `npm audit` at release time. Any accepted exception is documented with a justification and an expiry date in `.trivyignore.yaml`.
 
 ### Phase 6: Release
 
