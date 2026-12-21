@@ -40,6 +40,20 @@ abstract class LambdaBase {
 
     static final long DEFAULT_MAX_AGE = 3600;
 
+    /**
+     * Content Security Policy for SVG responses. It only matters when an SVG is opened as a
+     * document (not through an img tag): no script runs, inline styles and embedded data: images
+     * still render.
+     */
+    static final String SVG_CONTENT_SECURITY_POLICY = "default-src 'none'; style-src 'unsafe-inline'; img-src data:";
+
+    /**
+     * Baseline Content Security Policy for the HTML pages: no framing, no plugins, no base URL
+     * changes. The current pages load scripts from CDNs; the rewritten UI (Phase 4) gets a strict
+     * policy.
+     */
+    static final String HTML_CONTENT_SECURITY_POLICY = "frame-ancestors 'none'; base-uri 'none'; object-src 'none'";
+
     private static final Logger logger = LogManager.getLogger(LambdaBase.class);
     private static final Gson GSON = new Gson();
 
@@ -111,6 +125,9 @@ abstract class LambdaBase {
                              int statusCode, Map<String, String> headers) throws IOException {
         Map<String, String> allHeaders = new HashMap<>(headers);
         allHeaders.put("Content-Type", diagramType.getMimeType());
+        if (diagramType == DiagramType.IMAGE_SVG_XML) {
+            allHeaders.put("Content-Security-Policy", SVG_CONTENT_SECURITY_POLICY);
+        }
         sendResponse(outputStream, statusCode, allHeaders, base64Response, true);
     }
 
@@ -134,6 +151,9 @@ abstract class LambdaBase {
                           Map<String, String> headers) throws IOException {
         Map<String, String> allHeaders = new HashMap<>(headers);
         allHeaders.put("Content-Type", "text/html");
+        allHeaders.put("Content-Security-Policy", HTML_CONTENT_SECURITY_POLICY);
+        allHeaders.put("X-Frame-Options", "DENY");
+        allHeaders.put("Referrer-Policy", "no-referrer");
         sendResponse(outputStream, statusCode, allHeaders, htmlResponse, false);
     }
 
@@ -146,6 +166,7 @@ abstract class LambdaBase {
         JsonObject headerJson = new JsonObject();
         headers.forEach(headerJson::addProperty);
         headerJson.addProperty("Access-Control-Allow-Origin", "*");
+        headerJson.addProperty("X-Content-Type-Options", "nosniff");
 
         JsonObject responseJson = new JsonObject();
         responseJson.addProperty("statusCode", statusCode);

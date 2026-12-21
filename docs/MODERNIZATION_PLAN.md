@@ -114,11 +114,11 @@ Use the latest long-term supported version of every tool, and pin each one in th
 |---|---|---|---|
 | Java | 11 (Lambda `java:11`) | **25 LTS** (**done**): Amazon Corretto 25 in Lambda, any JDK 25 locally and in CI | `java.version` / `maven.compiler.release` in `pom.xml`, `maven-enforcer` `requireJavaVersion [25,)`, `.sdkmanrc`, `lambdacontainer/Dockerfile`, CI `setup-java` |
 | Maven | whatever is installed, no wrapper | **3.9.16** (**done**; latest stable, Maven 4 is still a release candidate) through Maven Wrapper 3.3.4, with the distribution SHA-256 pinned | `.mvn/wrapper/maven-wrapper.properties`, `requireMavenVersion` |
-| Node.js | unpinned (the old build used any `node` on PATH) | **26 LTS** ("Lithium", 26.15.x) | `.nvmrc`, `engines.node` in `ui/package.json`, CI `setup-node`, `frontend-maven-plugin` `nodeVersion` |
+| Node.js | unpinned (the old build used any `node` on PATH; not needed since Phase 3) | **26 LTS** ("Lithium", 26.15.x) | `.nvmrc`, `engines.node` in `ui/package.json`, CI `setup-node`, `frontend-maven-plugin` `nodeVersion` |
 | npm | unpinned, lockfile v1 | **11.21.x**, the version bundled with Node 26 (npm 12 targets the non-LTS Node line) | `packageManager` and `engines.npm` in `ui/package.json`, lockfile v3 |
-| Lambda base image | `public.ecr.aws/lambda/java:11` (Amazon Linux 2) | `public.ecr.aws/lambda/java:25` (Amazon Linux 2023), pinned by digest | `lambdacontainer/Dockerfile` |
+| Lambda base image | `public.ecr.aws/lambda/java:11` (Amazon Linux 2) | `public.ecr.aws/lambda/java:25` (Amazon Linux 2023), pinned by digest (**done**) | `lambdacontainer/Dockerfile` |
 | Graphviz | 2.42.3 (2019) | **Removed.** Smetana layout runs inside PlantUML (D3) | n/a |
-| AWS SAM CLI | unpinned | latest release at implementation time | README, CI |
+| AWS SAM CLI | unpinned | latest release (1.175.0 verified) | `samconfig.toml`, README, CI |
 | GitHub Actions | none | latest major of each action, pinned by commit SHA | `.github/workflows/*` |
 | Maven plugins, npm devDependencies | old or unpinned | latest (**Maven plugins done**, all lifecycle plugins pinned) | `pom.xml`, `ui/package.json` |
 
@@ -179,31 +179,34 @@ What changed:
 - **Tests**: 118 pass, none tagged `target-behaviour`. All 26 security tests pass. The two SVG tests now parse the SVG and look for active content (script elements, `on*` attributes, `javascript:` links). Matching strings had flagged inert text and title attributes.
 - **Vulnerability scan** (Trivy 0.77.0 on the runtime jars): one finding, CVE-2026-102554 (HIGH) in the Guava copy bundled inside the PlantUML jar. It can't be upgraded without repackaging PlantUML, and the vulnerable code path (Java deserialization of an attacker-controlled stream) is not reachable from a request. It is recorded in `.trivyignore.yaml` with the justification and an expiry date of 2027-03-31. Remove it when PlantUML ships Guava 33.7.2 or later.
 
-### Phase 2: Security hardening
+### Phase 2: Security hardening **(done)**
 
-Already done in Phase 1: the SANDBOX profile with a fail-closed startup check, removal of process execution, and all security tests passing. Remaining:
+Done together with Phase 3 on 2026-12-21. 140 tests pass.
 
-1. Set `PLANTUML_SECURITY_PROFILE=SANDBOX` as a Lambda environment variable in `template.yml` too (defence in depth; the code already enforces it).
-2. Leave `PLANTUML_ALLOW_JAVASCRIPT_IN_LINK` unset. Keep `PLANTUML_LIMIT_SIZE` at its default or lower.
-3. **Response headers**, added without changing existing ones:
-   - all responses: `X-Content-Type-Options: nosniff`
-   - SVG: `Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; img-src data:`, so an SVG opened directly in a browser cannot run script in the API's origin
-   - HTML: a strict CSP, `frame-ancestors 'none'`, `Referrer-Policy: no-referrer`
-4. **Input limits**: reject encoded payloads over a fixed size (for example 64 KB) with 400. Lower the Lambda timeout from 30 s to about 15 s.
-5. **Abuse and cost protection** in `template.yml`: API Gateway stage throttling (rate and burst) and reserved concurrency on the render functions. Optionally add an AWS WAF rate-based rule as a parameter.
-6. **IAM**: keep the function roles at basic logging permissions only, and set log retention (30 days, as the Serverless config had).
-7. Remove `/uml` server-side templating (see Phase 4). The page decodes the source on the client instead, so no user content is ever inserted into server-generated HTML.
+- **Sandbox**: the code pins the `SANDBOX` profile and fails at startup otherwise (Phase 1). `template.yml` also sets `PLANTUML_SECURITY_PROFILE=SANDBOX` on every function. `PLANTUML_ALLOW_JAVASCRIPT_IN_LINK` stays unset and `PLANTUML_LIMIT_SIZE` at its default.
+- **Response headers** (`LambdaBase`), added without changing existing ones:
+  - every response: `X-Content-Type-Options: nosniff` (errors included)
+  - SVG: `Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; img-src data:`
+  - HTML (`/` and `/uml`): `Content-Security-Policy: frame-ancestors 'none'; base-uri 'none'; object-src 'none'`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`. The old UI uses inline script, so the HTML policy can't restrict scripts yet. Phase 4 adds a strict `script-src` with the new UI.
+- **Input limits** (`PlantUmlUtil.decodeUml`): 16 KiB encoded, 512 KiB decoded, both `400` with a JSON body. 16 KiB is well above what fits in a URL in practice. The decoded limit has to stay below 1 MiB: above that PlantUML's decoder silently gives up and renders an "unable to decode" image with status 200. A 2000-class diagram still renders.
+- **Errors**: unexpected exceptions return `500` with a generic JSON message. The stack trace goes to the log only.
+- **Abuse and cost protection** (`template.yml`): stage throttling (parameters `ThrottlingRateLimit` 50 and `ThrottlingBurstLimit` 100) and optional reserved concurrency per function (`ReservedConcurrency`, 0 leaves it unset, so a small account's concurrency pool is not used up by default). Function timeout lowered from 30 s to 20 s: the API Gateway integration limit is 29 s, and first renders take 0.5 to 1.5 s in the emulator. WAF is left out; it is easy to attach to the stage later if needed.
+- **IAM**: one shared role allowed only `logs:CreateLogStream` and `logs:PutLogEvents` on the stack's own log groups. Log groups have 30 days retention by default (`LogRetentionInDays`).
+- `/uml` server-side templating stays until Phase 4 replaces the page. Its escaping is covered by an XSS test.
 
-### Phase 3: Container image and infrastructure
+### Phase 3: Container image and infrastructure **(done)**
 
-1. `lambdacontainer/Dockerfile`: pin the base image by digest. Build the image and run the test suite's routes against it locally (`sam local start-api`). The single-stage Smetana image itself was done in Phase 1.
-2. `template.yml`:
-   - Remove the `AWS::ServerlessRepo::Application` metadata. Delete `serverlessrepo/`.
-   - Define the ECR repository in the stack, with scan on push / Amazon Inspector enhanced scanning and immutable tags. This removes the manual `aws ecr create-repository` step.
-   - Set environment variables (`PLANTUML_SECURITY_PROFILE`), log groups with retention, throttling and outputs. Set the logging configuration (JSON format, INFO level).
-   - Keep the REST API, paths and `x-amazon-apigateway-binary-media-types: */*` exactly as they are, so the public API is unchanged.
-3. Delete `serverless.yml` (D1), the Serverless Framework dependency in the root `package.json` and `test.html` (it uses removed HTML Imports and an old endpoint). The root `package.json` goes away completely with the old UI in Phase 4. Rewrite `sam-deploy.sh` against the new template (no jar check, no separate ECR login step where `sam deploy --resolve-image-repos` is enough).
-4. Replace the README's "unmaintained" warning with accurate security notes once the work ships.
+- **Dockerfile**: single stage on `public.ecr.aws/lambda/java:25` pinned by digest. It runs `dnf upgrade --releasever=latest` before installing the fonts. The base image locks its package repositories to the Amazon Linux release it was built from, and the newest base image (same digest) still had 61 HIGH and MEDIUM findings with published fixes in glibc, sqlite, rpm and others. With the upgrade, a Trivy image scan finds zero vulnerabilities (OS packages and jars), apart from the documented Guava exception.
+- **Smoke test**: `scripts/smoke-test.py` runs the built image once per handler with the Lambda Runtime Interface Emulator in the base image, sends API Gateway events and checks status, content type, that `%getenv` can't read a secret from the environment, and that logs are JSON under the template's logging settings. 10 of 10 cases pass. It replaces the planned `sam local start-api` check: it needs only Docker and exercises the real image entry point.
+- **template.yml**:
+  - REST API definition, paths and `x-amazon-apigateway-binary-media-types: */*` unchanged (diffed against the old template; the only addition is the throttling `MethodSettings`). `RouteTableTest` checks routes, handlers, binary types and the stage name.
+  - Parameters for throttling, reserved concurrency, log retention and log level. JSON logs (`LoggingConfig`) with the application level from the parameter and the system level at WARN. Logging moved to Log4j 2 with the Lambda appender, which writes JSON records with the request ID.
+  - A log group per function with retention, and the shared minimal role.
+  - `AWS::ServerlessRepo::Application` metadata removed.
+  - `cfn-lint` and `sam validate --lint` (SAM CLI 1.175.0) pass. `sam build` builds the image once and uses it for all 8 functions.
+- **Deviation, ECR repository**: not defined in the stack. `sam deploy` has to push the image before CloudFormation creates the functions, so a repository created by the same stack does not exist yet at push time. `samconfig.toml` uses `resolve_image_repos`, which lets SAM create and manage the repository; that removes the manual `aws ecr create-repository` step, which was the goal. The README tells operators to turn on ECR scanning (or account-level enhanced scanning).
+- **Removed**: `serverless.yml` (D1), `serverlessrepo/`, `sam-deploy.sh` (replaced by `samconfig.toml` and README steps), `test.html`, the root `package.json` and lock file (the Serverless Framework dependency and `html-minifier`, which had a high severity ReDoS advisory), `ui/build/build.js` and the stale `ui/package-lock.json`. Maven now copies `ui/index.html` as a resource without minifying it, so the build needs no Node.js until Phase 4. `npm audit` has nothing left to scan.
+- **README**: the build, test, deploy and security sections describe the new setup. The warning now says the last release is insecure and that this branch is not released yet. Phase 6 replaces it.
 
 ### Phase 4: New web UI (from scratch)
 
@@ -230,6 +233,7 @@ Delete `ui/` and `src/main/resources/ui/` entirely, then build:
    - `mvn verify` (unit, contract and security tests)
    - `npm ci && npm audit --audit-level=low` and Vitest in `ui/`
    - Docker build plus a **Trivy** scan of the image (OS packages and jars), failing on any fixable HIGH/CRITICAL finding
+   - `scripts/smoke-test.py` against the built image
    - Trivy `rootfs` scan of `target/dependency` (the runtime jars) with `--ignorefile .trivyignore.yaml --exit-code 1`, as already run by hand in Phase 1. OWASP Dependency-Check is optional on top (it needs an NVD API key stored as a repository secret).
    - CodeQL for Java and TypeScript
    - Playwright smoke test against `sam local start-api`

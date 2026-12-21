@@ -41,6 +41,20 @@ public class PlantUmlUtil {
   public static final String NOETAG = "NOETAG";
 
   /**
+   * Longest accepted encoded diagram (the last path segment). API Gateway already rejects longer
+   * URLs; this protects other entry points too.
+   */
+  public static final int MAX_ENCODED_LENGTH = 16 * 1024;
+
+  /**
+   * Longest accepted decoded diagram source. Deflate expands up to about 1000 times, so a URL of a
+   * few hundred characters can decode to hundreds of kilobytes of text. PlantUML's decoder gives up
+   * a little above 1 MiB on its own; this limit is lower so that it applies first. Even large
+   * generated diagrams are far below it.
+   */
+  public static final int MAX_DECODED_LENGTH = 512 * 1024;
+
+  /**
    * Config lines PlantUML applies to every diagram, as if they followed the @start line. They don't
    * shift the line numbers reported for errors. There is no Graphviz binary in the deployment, so
    * every diagram uses the built-in Smetana layout engine.
@@ -101,6 +115,9 @@ public class PlantUmlUtil {
     if (encodedUml == null) {
       throw badRequest("Missing encoded UML in request path");
     }
+    if (encodedUml.length() > MAX_ENCODED_LENGTH) {
+      throw badRequest(String.format("Encoded UML is longer than %d characters", MAX_ENCODED_LENGTH));
+    }
     String encoded = encodedUml;
     if (encoded.length() > 10) {
       int period = encoded.indexOf('.');
@@ -108,11 +125,16 @@ public class PlantUmlUtil {
         encoded = encoded.substring(0, period);
       }
     }
+    String uml;
     try {
-      return UmlExtractor.getUmlSource(encoded);
+      uml = UmlExtractor.getUmlSource(encoded);
     } catch (IllegalArgumentException iae) {
       throw badRequest(String.format("Could not decode UML from request path: %s", encodedUml), iae);
     }
+    if (uml.length() > MAX_DECODED_LENGTH) {
+      throw badRequest(String.format("Decoded UML is longer than %d characters", MAX_DECODED_LENGTH));
+    }
+    return uml;
   }
 
   private static BadRequestException badRequest(String message) {

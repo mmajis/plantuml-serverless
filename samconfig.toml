@@ -1,0 +1,21 @@
+# AWS SAM CLI configuration. Run `./mvnw package` first: the image copies target/classes and target/dependency.
+#   sam build
+#   sam deploy            (first time: sam deploy --guided, to pick region and parameter values)
+version = 0.1
+
+[default.global.parameters]
+stack_name = "plantuml-sam"
+
+[default.build.parameters]
+cached = true
+parallel = true
+
+[default.validate.parameters]
+lint = true
+
+[default.deploy.parameters]
+capabilities = "CAPABILITY_IAM"
+confirm_changeset = true
+# Let SAM create and manage the S3 bucket and the ECR repository for the images.
+resolve_s3 = true
+resolve_image_repos = true

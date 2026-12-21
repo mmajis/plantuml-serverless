@@ -3,10 +3,11 @@
 A serverless UI + API to render [PlantUML](http://plantuml.com) diagrams.
 
 > [!WARNING]
-> **This project is unmaintained.** It is built on an old version of PlantUML that has known
-> security vulnerabilities, such as server-side request forgery (SSRF) and reading files from the server it runs on.
-> Don't expose a deployment of it to untrusted users or render untrusted diagram sources with it. If you use it
-> anyway, upgrade PlantUML to the latest release first.
+> **The last release is unmaintained and insecure.** It is built on an old version of PlantUML with known
+> vulnerabilities, such as server-side request forgery (SSRF), reading files and environment variables
+> (including AWS credentials) from the server it runs on. Don't deploy it.
+> This branch modernizes the project: latest PlantUML in its sandbox security profile, current dependencies,
+> Java 25 and AWS SAM. It is not released yet. See [docs/MODERNIZATION_PLAN.md](docs/MODERNIZATION_PLAN.md).
 
 ## Drop in replacement for official PlantUML server
 
@@ -22,38 +23,69 @@ For example, to have Visual Studio Code PlantUML plugin render using your own se
     "plantuml.server": "https://your-endpoint-here"
 ```
 
+## Security
+
+- PlantUML runs in its `SANDBOX` security profile. Diagrams can't read environment variables
+  (`%getenv`), local files or URLs (`!include`, `%load_json`, `<img>` and similar). The standard library
+  (`!include <C4/...>`, themes) still works. The handlers refuse to start if the profile is not active.
+- Encoded diagrams are limited to 16 KiB in the URL and 512 KiB decoded. Longer input gets `400`.
+- Responses carry `X-Content-Type-Options: nosniff`. SVG responses carry a Content Security Policy that
+  blocks scripts. HTML pages can't be framed.
+- API Gateway throttles the whole stage (parameters `ThrottlingRateLimit` and `ThrottlingBurstLimit`).
+
 ## Build
 
-Requires JDK 25 and Node.js. Maven comes with the wrapper.
+Requires JDK 25 and Docker. Maven comes with the wrapper.
 
-- `npm ci`
-- `./mvnw clean package`
+```bash
+./mvnw clean package
+```
+
+```bash
+docker build -f lambdacontainer/Dockerfile -t plantuml-serverless:local .
+```
 
 ## Test
 
-`./mvnw test` runs the API contract tests and the security tests in `src/test/java/com/nitor/plantuml/contract/`.
+`./mvnw test` runs the unit, API contract and security tests (`src/test/java/com/nitor/plantuml/contract/`).
 
-Tests for planned behaviour that the code doesn't have yet are tagged `target-behaviour` and skipped by default. To run only those:
+`scripts/smoke-test.py` starts the built image once per handler with the Lambda Runtime Interface Emulator and
+checks each route, including that `%getenv` can't read a secret and that logs come out as JSON:
 
 ```bash
-./mvnw test -DexcludedGroups=none -Dgroups=target-behaviour
+scripts/smoke-test.py plantuml-serverless:local
 ```
-
-See [docs/MODERNIZATION_PLAN.md](docs/MODERNIZATION_PLAN.md) for the plan.
 
 ## Deploy
 
-You can deploy with Serverless framework or AWS SAM.
+Deploy with [AWS SAM](https://docs.aws.amazon.com/serverless-application-model/). `samconfig.toml` holds the
+defaults: stack name `plantuml-sam`, and SAM creates the S3 bucket and the ECR repository for the image.
 
-This used to be available on the AWS Serverless Application Repository, but currently that's not possible because it
-doesn't appear to support lambda functions packaged as container images.
+```bash
+./mvnw clean package
+```
 
-### Serverless framework:
+```bash
+sam build
+```
 
-- Run `sls deploy`.
+```bash
+sam deploy --guided
+```
 
-This deploys the default `dev` stage. To deploy the `prod` stage, run `sls deploy --stage prod`. The service URL is shown in the deploy output.
+After the first `--guided` run, `sam deploy` is enough. The API URL is in the stack output `ApiUrl`.
 
-### AWS SAM
+Template parameters:
 
-- Run `sam-deploy.sh`
+| Parameter | Default | Purpose |
+|---|---|---|
+| `ThrottlingRateLimit` | 50 | Requests per second for the whole API stage |
+| `ThrottlingBurstLimit` | 100 | Burst above the rate limit |
+| `ReservedConcurrency` | 0 (unset) | Reserved and maximum concurrency for each of the 8 functions |
+| `LogRetentionInDays` | 30 | Retention of the function log groups |
+| `LogLevel` | INFO | Application log level. Logs are JSON. |
+
+Turn on ECR image scanning for the repository SAM creates (or account-wide enhanced scanning) to get
+notified about vulnerabilities found after deployment.
+
+The project used to be listed in the AWS Serverless Application Repository. It may come back there later.

@@ -4,7 +4,7 @@
 vulnerabilities:
   - id: CVE-2026-102554
     paths:
-      - "plantuml-1.2026.10.jar"
+      - "**/plantuml-1.2026.10.jar"
     statement: >-
       Guava 33.6.0 is bundled (not relocated) inside the PlantUML jar, so we cannot upgrade it
       ourselves. The flaw needs Java object deserialization of an attacker-controlled stream

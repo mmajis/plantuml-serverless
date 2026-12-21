@@ -2,29 +2,67 @@ AWSTemplateFormatVersion: '2010-09-09'
 Transform: AWS::Serverless-2016-10-31
 Description: PlantUML Serverless API
 
+Parameters:
+  ThrottlingRateLimit:
+    Type: Number
+    Default: 50
+    MinValue: 1
+    Description: Steady-state requests per second allowed for the whole API stage.
+  ThrottlingBurstLimit:
+    Type: Number
+    Default: 100
+    MinValue: 1
+    Description: Burst of requests allowed above the rate limit.
+  ReservedConcurrency:
+    Type: Number
+    Default: 0
+    MinValue: 0
+    Description: >-
+      Reserved concurrency for each function, which also caps it. 0 leaves it unset. Note that
+      reserving takes capacity from the account's concurrency pool (8 functions x this value).
+  LogRetentionInDays:
+    Type: Number
+    Default: 30
+    AllowedValues: [1, 3, 5, 7, 14, 30, 60, 90, 120, 150, 180, 365]
+    Description: How long to keep function logs.
+  LogLevel:
+    Type: String
+    Default: INFO
+    AllowedValues: [TRACE, DEBUG, INFO, WARN, ERROR, FATAL]
+    Description: >-
+      Application log level. DEBUG adds syntax check results and response headers. Syntax errors
+      can quote parts of the diagram source.
+
+Conditions:
+  HasReservedConcurrency: !Not [!Equals [!Ref ReservedConcurrency, 0]]
+
 Globals:
   Function:
-    Timeout: 30
+    # API Gateway REST APIs time out after 29 seconds.
+    Timeout: 20
     MemorySize: 512
-
-Metadata:
-  AWS::ServerlessRepo::Application:
-    Name: plantuml-render
-    Description: PlantUML Serverless API and UI
-    Author: mmajis
-    SpdxLicenseId: GPL-3.0-only
-    LicenseUrl: s3://plantuml-serverlessrepo/LICENSE
-    ReadmeUrl: s3://plantuml-serverlessrepo/README.md
-    Labels: ['plantuml']
-    HomePageUrl: https://github.com/mmajis/plantuml-serverless
-    SemanticVersion: 0.1.1
-    SourceCodeUrl: https://github.com/mmajis/plantuml-serverless/releases/tag/v0.1.1
+    Architectures: [x86_64]
+    ReservedConcurrentExecutions: !If [HasReservedConcurrency, !Ref ReservedConcurrency, !Ref AWS::NoValue]
+    Environment:
+      Variables:
+        # Also enforced in code (PlantUmlSecurity): diagrams cannot read files or environment
+        # variables or fetch URLs.
+        PLANTUML_SECURITY_PROFILE: SANDBOX
+    LoggingConfig:
+      LogFormat: JSON
+      ApplicationLogLevel: !Ref LogLevel
+      SystemLogLevel: WARN
 
 Resources:
   PlantUMLAPI:
     Type: AWS::Serverless::Api
     Properties:
       StageName: plantuml
+      MethodSettings:
+        - ResourcePath: "/*"
+          HttpMethod: "*"
+          ThrottlingRateLimit: !Ref ThrottlingRateLimit
+          ThrottlingBurstLimit: !Ref ThrottlingBurstLimit
       DefinitionBody:
           swagger: 2.0
           info:
@@ -119,13 +157,38 @@ Resources:
                   contentHandling: CONVERT_TO_BINARY
           x-amazon-apigateway-binary-media-types:
             - "*/*"
+
+  # One role for all functions: they only write their own logs.
+  FunctionRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: write-logs
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action:
+                  - logs:CreateLogStream
+                  - logs:PutLogEvents
+                Resource: !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/${AWS::StackName}/*:*"
+
   UIFunction:
     Type: AWS::Serverless::Function
     Properties:
-      Timeout: 30
       PackageType: Image
+      Role: !GetAtt FunctionRole.Arn
       ImageConfig:
         Command: [ "com.nitor.plantuml.lambda.UIHandler::handleRequest" ]
+      LoggingConfig:
+        LogGroup: !Ref UILogGroup
       Events:
         GetResource:
           Type: Api
@@ -138,13 +201,23 @@ Resources:
       DockerContext: ./
       Dockerfile: lambdacontainer/Dockerfile
 
+  UILogGroup:
+    Type: AWS::Logs::LogGroup
+    DeletionPolicy: Delete
+    UpdateReplacePolicy: Delete
+    Properties:
+      LogGroupName: !Sub "/aws/lambda/${AWS::StackName}/ui"
+      RetentionInDays: !Ref LogRetentionInDays
+
   UmlFunction:
     Type: AWS::Serverless::Function
     Properties:
-      Timeout: 30
       PackageType: Image
+      Role: !GetAtt FunctionRole.Arn
       ImageConfig:
         Command: [ "com.nitor.plantuml.lambda.UmlHandler::handleRequest" ]
+      LoggingConfig:
+        LogGroup: !Ref UmlLogGroup
       Events:
         GetResource:
           Type: Api
@@ -157,13 +230,23 @@ Resources:
       DockerContext: ./
       Dockerfile: lambdacontainer/Dockerfile
 
+  UmlLogGroup:
+    Type: AWS::Logs::LogGroup
+    DeletionPolicy: Delete
+    UpdateReplacePolicy: Delete
+    Properties:
+      LogGroupName: !Sub "/aws/lambda/${AWS::StackName}/uml"
+      RetentionInDays: !Ref LogRetentionInDays
+
   PngFunction:
     Type: AWS::Serverless::Function
     Properties:
-      Timeout: 30
       PackageType: Image
+      Role: !GetAtt FunctionRole.Arn
       ImageConfig:
         Command: [ "com.nitor.plantuml.lambda.PngHandler::handleRequest" ]
+      LoggingConfig:
+        LogGroup: !Ref PngLogGroup
       Events:
         GetResource:
           Type: Api
@@ -176,13 +259,23 @@ Resources:
       DockerContext: ./
       Dockerfile: lambdacontainer/Dockerfile
 
+  PngLogGroup:
+    Type: AWS::Logs::LogGroup
+    DeletionPolicy: Delete
+    UpdateReplacePolicy: Delete
+    Properties:
+      LogGroupName: !Sub "/aws/lambda/${AWS::StackName}/png"
+      RetentionInDays: !Ref LogRetentionInDays
+
   ImgFunction:
     Type: AWS::Serverless::Function
     Properties:
-      Timeout: 30
       PackageType: Image
+      Role: !GetAtt FunctionRole.Arn
       ImageConfig:
         Command: [ "com.nitor.plantuml.lambda.PngHandler::handleRequest" ]
+      LoggingConfig:
+        LogGroup: !Ref ImgLogGroup
       Events:
         GetResource:
           Type: Api
@@ -195,13 +288,23 @@ Resources:
       DockerContext: ./
       Dockerfile: lambdacontainer/Dockerfile
 
+  ImgLogGroup:
+    Type: AWS::Logs::LogGroup
+    DeletionPolicy: Delete
+    UpdateReplacePolicy: Delete
+    Properties:
+      LogGroupName: !Sub "/aws/lambda/${AWS::StackName}/img"
+      RetentionInDays: !Ref LogRetentionInDays
+
   SvgFunction:
     Type: AWS::Serverless::Function
     Properties:
-      Timeout: 30
       PackageType: Image
+      Role: !GetAtt FunctionRole.Arn
       ImageConfig:
         Command: [ "com.nitor.plantuml.lambda.SvgHandler::handleRequest" ]
+      LoggingConfig:
+        LogGroup: !Ref SvgLogGroup
       Events:
         GetResource:
           Type: Api
@@ -214,13 +317,23 @@ Resources:
       DockerContext: ./
       Dockerfile: lambdacontainer/Dockerfile
 
+  SvgLogGroup:
+    Type: AWS::Logs::LogGroup
+    DeletionPolicy: Delete
+    UpdateReplacePolicy: Delete
+    Properties:
+      LogGroupName: !Sub "/aws/lambda/${AWS::StackName}/svg"
+      RetentionInDays: !Ref LogRetentionInDays
+
   TxtFunction:
     Type: AWS::Serverless::Function
     Properties:
-      Timeout: 30
       PackageType: Image
+      Role: !GetAtt FunctionRole.Arn
       ImageConfig:
         Command: [ "com.nitor.plantuml.lambda.TxtHandler::handleRequest" ]
+      LoggingConfig:
+        LogGroup: !Ref TxtLogGroup
       Events:
         GetResource:
           Type: Api
@@ -232,14 +345,24 @@ Resources:
       DockerTag: lambdacontainer-sam
       DockerContext: ./
       Dockerfile: lambdacontainer/Dockerfile
-            
+
+  TxtLogGroup:
+    Type: AWS::Logs::LogGroup
+    DeletionPolicy: Delete
+    UpdateReplacePolicy: Delete
+    Properties:
+      LogGroupName: !Sub "/aws/lambda/${AWS::StackName}/txt"
+      RetentionInDays: !Ref LogRetentionInDays
+
   MapFunction:
     Type: AWS::Serverless::Function
     Properties:
-      Timeout: 30
       PackageType: Image
+      Role: !GetAtt FunctionRole.Arn
       ImageConfig:
         Command: [ "com.nitor.plantuml.lambda.MapHandler::handleRequest" ]
+      LoggingConfig:
+        LogGroup: !Ref MapLogGroup
       Events:
         GetResource:
           Type: Api
@@ -252,13 +375,23 @@ Resources:
       DockerContext: ./
       Dockerfile: lambdacontainer/Dockerfile
 
+  MapLogGroup:
+    Type: AWS::Logs::LogGroup
+    DeletionPolicy: Delete
+    UpdateReplacePolicy: Delete
+    Properties:
+      LogGroupName: !Sub "/aws/lambda/${AWS::StackName}/map"
+      RetentionInDays: !Ref LogRetentionInDays
+
   SyntaxFunction:
     Type: AWS::Serverless::Function
     Properties:
-      Timeout: 30
       PackageType: Image
+      Role: !GetAtt FunctionRole.Arn
       ImageConfig:
         Command: [ "com.nitor.plantuml.lambda.SyntaxHandler::handleRequest" ]
+      LoggingConfig:
+        LogGroup: !Ref SyntaxLogGroup
       Events:
         GetResource:
           Type: Api
@@ -270,6 +403,14 @@ Resources:
       DockerTag: lambdacontainer-sam
       DockerContext: ./
       Dockerfile: lambdacontainer/Dockerfile
+
+  SyntaxLogGroup:
+    Type: AWS::Logs::LogGroup
+    DeletionPolicy: Delete
+    UpdateReplacePolicy: Delete
+    Properties:
+      LogGroupName: !Sub "/aws/lambda/${AWS::StackName}/check"
+      RetentionInDays: !Ref LogRetentionInDays
 
 Outputs:
   ApiUrl:
