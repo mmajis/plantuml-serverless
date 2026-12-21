@@ -96,7 +96,7 @@ One note: outside `INSECURE`, `%getenv` can still read variables whose names sta
 | D2 | **`?nitorStyle`.** It has been non-functional in the container image, and it is Nitor-specific. | Keep accepting the parameter so URLs do not break, but ignore it, and remove `bg.sh`/`bg.png`. If the grid background is wanted, reimplement it in Java2D with no process execution. |
 | D3 | **Layout engine.** Graphviz is a native binary we have to build and patch. PlantUML also ships Smetana (a pure Java port of Graphviz) and ELK. | Keep Graphviz as the default for output fidelity. Build a current release from source with a pinned SHA-256 in a multi-stage build. Revisit Smetana once tests can compare output. |
 | D4 | **Status code for non-`@startuml` diagrams.** Today they get 422 even when they are valid. | Determine errors from the rendered diagram (`PSystemError`) instead of `SyntaxChecker`, so valid mindmaps etc. return 200. This is a behaviour change, but a fix. Keep `/check` JSON unchanged except for correct results. |
-| D5 | **Java version.** Lambda images exist for `java:21` and `java:25`. | `java:25` (current LTS, Amazon Linux 2023). |
+| D5 | ~~Java version~~ | Decided: latest LTS everywhere. See section 3, toolchain. |
 | D6 | **How the UI is hosted.** | Keep it served by the UIHandler Lambda at `/` as a single self-contained HTML file, so the deployment model and URL stay the same. S3 + CloudFront is the alternative if we later want a custom domain and CDN caching. |
 
 ---
@@ -104,6 +104,24 @@ One note: outside `INSECURE`, `%getenv` can still read variables whose names sta
 ## 3. Work plan
 
 The order matters: lock down current behaviour with tests first, then change things.
+
+### Toolchain (applies to every phase)
+
+Use the latest long-term supported version of every tool, and pin each one in the repository. Local builds, CI and the container image then all use the same versions.
+
+| Tool | Today | Target (as of 2026-12-21) | Pinned in |
+|---|---|---|---|
+| Java | 11 (Lambda `java:11`) | **25 LTS**: Amazon Corretto 25 in Lambda, Corretto or Temurin 25 locally and in CI | `maven.compiler.release`, `maven-enforcer` `requireJavaVersion [25,)`, `.sdkmanrc`, CI `setup-java` |
+| Maven | whatever is installed, no wrapper | **3.9.16** (latest stable; Maven 4 is still a release candidate) through Maven Wrapper 3.3.4 | `.mvn/wrapper/maven-wrapper.properties`, `requireMavenVersion` |
+| Node.js | unpinned (the old build used any `node` on PATH) | **26 LTS** ("Lithium", 26.15.x) | `.nvmrc`, `engines.node` in `ui/package.json`, CI `setup-node`, `frontend-maven-plugin` `nodeVersion` |
+| npm | unpinned, lockfile v1 | **11.21.x**, the version bundled with Node 26 (npm 12 targets the non-LTS Node line) | `packageManager` and `engines.npm` in `ui/package.json`, lockfile v3 |
+| Lambda base image | `public.ecr.aws/lambda/java:11` (Amazon Linux 2) | `public.ecr.aws/lambda/java:25` (Amazon Linux 2023), pinned by digest | `lambdacontainer/Dockerfile` |
+| Graphviz | 2.42.3 (2019) | **16.1.3**, built from source with a pinned SHA-256 | `lambdacontainer/Dockerfile` |
+| AWS SAM CLI | unpinned | latest release at implementation time | README, CI |
+| GitHub Actions | none | latest major of each action, pinned by commit SHA | `.github/workflows/*` |
+| Maven plugins, npm devDependencies | old or unpinned | latest | `pom.xml`, `ui/package.json` |
+
+Dependabot (Phase 5) keeps all of these current: Maven, npm, the Docker base image digest and GitHub Actions. Changing Node or Java to a newer LTS stays a deliberate change, not an automatic one.
 
 ### Phase 0: Safety net (characterization tests)
 
@@ -125,7 +143,8 @@ The order matters: lock down current behaviour with tests first, then change thi
 
 ### Phase 1: Java and dependency upgrade
 
-1. `pom.xml`:
+1. Add the Maven Wrapper and the toolchain pins from the table above.
+2. `pom.xml`:
    - Java 25 via `maven.compiler.release`
    - `plantuml` 1.2026.10 (GPL artifact, matching this project's GPL-3.0 license). Its runtime dependencies on ELK 0.12.0 and xtext come along transitively.
    - `aws-lambda-java-core` 1.4.1, `aws-lambda-java-events` 3.17.0
@@ -134,9 +153,9 @@ The order matters: lock down current behaviour with tests first, then change thi
    - `jlatexmath` 1.0.7 (already the latest), for `<math>`/`<latex>`
    - **Remove**: `cxf-rt-frontend-jaxrs`, `json-simple`, `httpcore`, `aws-lambda-java-log4j`. Also remove `batik-all` once a math-in-SVG test confirms PlantUML no longer needs it (the new jar has no Batik references).
    - Plugins on their latest versions: `maven-compiler`, `maven-surefire`, `maven-dependency`, `maven-enforcer` (require Java 25, ban duplicate classes and known-bad artifacts), `versions-maven-plugin`.
-2. Refactor `LambdaBase` to use the typed `APIGatewayProxyRequestEvent`/`APIGatewayProxyResponseEvent` from `aws-lambda-java-events` instead of hand-built JSON. Handler class names and the `handleRequest` entry points stay the same, so `template.yml` keeps working.
-3. Fix the two compile breaks and the bugs listed in section 1.
-4. Run the Phase 0 tests. The contract tests must pass unchanged, apart from D4 if accepted.
+3. Refactor `LambdaBase` to use the typed `APIGatewayProxyRequestEvent`/`APIGatewayProxyResponseEvent` from `aws-lambda-java-events` instead of hand-built JSON. Handler class names and the `handleRequest` entry points stay the same, so `template.yml` keeps working.
+4. Fix the two compile breaks and the bugs listed in section 1.
+5. Run the Phase 0 tests. The contract tests must pass unchanged, apart from D4 if accepted.
 
 ### Phase 2: Security hardening
 
@@ -157,7 +176,7 @@ The order matters: lock down current behaviour with tests first, then change thi
 ### Phase 3: Container image and infrastructure
 
 1. `lambdacontainer/Dockerfile`:
-   - Builder stage on `public.ecr.aws/amazonlinux/amazonlinux:2023`. Download the latest stable Graphviz release from its official GitLab release URL, verify a pinned SHA-256, and build a static `dot`.
+   - Builder stage on `public.ecr.aws/amazonlinux/amazonlinux:2023`. Download Graphviz 16.1.3 (or the latest stable release at implementation time) from its official GitLab release URL, verify a pinned SHA-256, and build a static `dot`.
    - Runtime stage on `public.ecr.aws/lambda/java:25`, pinned by digest. Install only `fontconfig` and the fonts we need.
    - Copy `dot` to `/opt/dot_static` and keep the `GRAPHVIZ_DOT` setting. Add a test that a class diagram actually uses Graphviz under `SANDBOX` (some profiles restrict custom `dot` paths).
 2. `template.yml`:
