@@ -72,7 +72,7 @@ public class PlantUmlUtil {
       return NOETAG;
     }
     try {
-      MessageDigest msgDigest = MessageDigest.getInstance("MD5");
+      MessageDigest msgDigest = MessageDigest.getInstance("SHA-256");
       byte[] digest = msgDigest.digest(uml.getBytes(StandardCharsets.UTF_8));
       return typeIdentifier + Version.etag() + new AsciiEncoder().encode(digest);
     } catch (NoSuchAlgorithmException e) {
