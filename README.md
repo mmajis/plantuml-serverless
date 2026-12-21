@@ -2,6 +2,12 @@
 
 A serverless UI + API to render [PlantUML](http://plantuml.com) diagrams.
 
+> [!WARNING]
+> **This project is unmaintained.** It is built on an old version of PlantUML that has known
+> security vulnerabilities, such as server-side request forgery (SSRF) and reading files from the server it runs on.
+> Don't expose a deployment of it to untrusted users or render untrusted diagram sources with it. If you use it
+> anyway, upgrade PlantUML to the latest release first.
+
 ## Drop in replacement for official PlantUML server
 
 This can be used as a drop in replacement for scenarios
@@ -15,22 +21,6 @@ For example, to have Visual Studio Code PlantUML plugin render using your own se
     "plantuml.render": "PlantUMLServer",
     "plantuml.server": "https://your-endpoint-here"
 ```
-
-Use `"plantuml.server": "https://plantuml.nitorio.us"` if you'd like to try before you deploy your own.
-
-## Demo
-
-### PNG Diagram
-
-![Rendered PNG diagram should be here](https://plantuml.nitorio.us/png/Kt8goYylJYrIKj2rKr1o3F1KS4yiIIrFh5IoKWZ8ALOeIirBIIrIACd8B5Oeo4dCAodDpU52KGVMw9EOcvIIgE1McfTSafcVfwI0JpU6Of09C6czhCGYlDgnwBVHrSKq80YiEJL58IKpCRqeCHVDrM0zM9oDgGqUGc0jg464hXe0)
-
-### SVG Diagram 
-
-![Rendered SVG diagram should be here](https://plantuml.nitorio.us/svg/Kt8goYylJYrIKj2rKr1o3F1KS4yiIIrFh5IoKWZ8ALOeIirBIIrIACd8B5Oeo4dCAodDpU52KGVMw9EOcvIIgE1McfTSafcVfwI0JpU6Of09C6czhCGYlDgnwBVHrSKq80YiEJL58IKpCRqeCHVDrM0zM9oDgGqUGc0jg464hXe0)
-
-### TXT Diagram
-
-https://plantuml.nitorio.us/txt/Kt8goYylJYrIKj2rKr1o3F1KS4yiIIrFh5IoKWZ8ALOeIirBIIrIACd8B5Oeo4dCAodDpU52KGVMw9EOcvIIgE1McfTSafcVfwI0JpU6Of09C6czhCGYlDgnwBVHrSKq80YiEJL58IKpCRqeCHVDrM0zM9oDgGqUGc0jg464hXe0
 
 ## Build
 
@@ -46,17 +36,10 @@ doesn't appear to support lambda functions packaged as container images.
 
 ### Serverless framework:
 
-- Edit `serverless.yml` to replace `custom.domains.dev` and `custom.domains.prod` with your own domain names.
-    * If you don't want a custom domain name, remove or comment out the `serverless-domain-manager` plugin from the plugins list and skip
-      the `sls create-cert` and `sls create_domain` commands.
-- Run `sls create-cert` to create an ACM certificate for your domain as configured in `custom.customCertificate`.
-- Run `sls create_domain` to create an API Gateway custom domain as configured in `custom.customDomain`.
 - Run `sls deploy`.
 
-The above steps deploy the default `dev` stage. To deploy the `prod` stage, add `--stage prod` to each command.
+This deploys the default `dev` stage. To deploy the `prod` stage, run `sls deploy --stage prod`. The service URL is shown in the deploy output.
 
 ### AWS SAM
 
 - Run `sam-deploy.sh`
-
-The SAM deployment doesn't include custom domains currently.

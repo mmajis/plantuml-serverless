@@ -19,29 +19,8 @@ provider:
         path: ./
         file: lambdacontainer/Dockerfile
 
-plugins:
-  - serverless-certificate-creator
-  - serverless-domain-manager
-
 custom:
   stage: ${opt:stage, self:provider.stage}
-  domains:
-    prod: plantuml.nitorio.us
-    dev: plantuml-dev.nitorio.us
-  customCertificate:
-    certificateName: ${self:custom.domains.${self:custom.stage}}
-    idempotencyToken: "plantumlserverless"
-    hostedZoneIds: "Z2N6543C2MYFH4"
-    region: us-east-1 # us-east-1 required for edge type CloudFront endpoint
-    # optional, default false. this is useful if you managed to delete your certificate but the dns validation records still exist
-    rewriteRecords: true
-  customDomain:
-    domainName: ${self:custom.domains.${self:custom.stage}}
-    certificateName: ${self:custom.domains.${self:custom.stage}}
-    basePath: ''
-    stage: "${self:custom.stage}"
-    createRoute53Record: true
-    endpointType: edge
 
 functions:
   ui:
