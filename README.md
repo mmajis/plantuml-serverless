@@ -27,6 +27,18 @@ For example, to have Visual Studio Code PlantUML plugin render using your own se
 - `npm ci`
 - `mvn clean package`
 
+## Test
+
+`mvn test` runs the API contract tests and the security tests in `src/test/java/com/nitor/plantuml/contract/`.
+
+Tests for planned fixes and security hardening that the current code fails are tagged `target-behaviour` and skipped by default. To run only those:
+
+```bash
+mvn test -DexcludedGroups=none -Dgroups=target-behaviour
+```
+
+See [docs/MODERNIZATION_PLAN.md](docs/MODERNIZATION_PLAN.md) for the plan.
+
 ## Deploy
 
 You can deploy with Serverless framework or AWS SAM.

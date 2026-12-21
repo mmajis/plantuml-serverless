@@ -12,7 +12,26 @@
     <maven.compiler.source>11</maven.compiler.source>
     <maven.compiler.target>11</maven.compiler.target>
     <plantuml.version>1.2021.16</plantuml.version>
+    <junit.version>5.14.5</junit.version>
+    <!--
+      Tests tagged "target-behaviour" describe behaviour planned for later phases
+      (see docs/MODERNIZATION_PLAN.md) and fail on the current code. They are skipped
+      by default. Run them with: mvn test -DexcludedGroups=none -Dgroups=target-behaviour
+    -->
+    <excludedGroups>target-behaviour</excludedGroups>
   </properties>
+
+  <dependencyManagement>
+    <dependencies>
+      <dependency>
+        <groupId>org.junit</groupId>
+        <artifactId>junit-bom</artifactId>
+        <version>${junit.version}</version>
+        <type>pom</type>
+        <scope>import</scope>
+      </dependency>
+    </dependencies>
+  </dependencyManagement>
 
   <dependencies>
     <dependency>
@@ -71,6 +90,12 @@
       <artifactId>httpcore</artifactId>
       <version>4.4.15</version>
     </dependency>
+
+    <dependency>
+      <groupId>org.junit.jupiter</groupId>
+      <artifactId>junit-jupiter</artifactId>
+      <scope>test</scope>
+    </dependency>
   </dependencies>
 
   <build>
@@ -94,6 +119,23 @@
             </configuration>
           </execution>
         </executions>
+      </plugin>
+      <plugin>
+        <groupId>org.apache.maven.plugins</groupId>
+        <artifactId>maven-surefire-plugin</artifactId>
+        <version>3.5.5</version>
+        <configuration>
+          <environmentVariables>
+            <stage>test</stage>
+            <!--
+              Fake values that the security tests try to read through PlantUML
+              (%getenv). They must never show up in rendered output.
+            -->
+            <AWS_ACCESS_KEY_ID>CANARYACCESSKEYID0000</AWS_ACCESS_KEY_ID>
+            <AWS_SECRET_ACCESS_KEY>canary-aws-secret-access-key-7f3e9a</AWS_SECRET_ACCESS_KEY>
+            <AWS_SESSION_TOKEN>canary-aws-session-token-51c2d8</AWS_SESSION_TOKEN>
+          </environmentVariables>
+        </configuration>
       </plugin>
       <plugin>
         <groupId>org.apache.maven.plugins</groupId>
