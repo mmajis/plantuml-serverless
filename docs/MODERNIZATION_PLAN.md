@@ -1,0 +1,232 @@
+# plantuml-serverless modernization plan
+
+Status: draft for review, 2026-12-21
+
+Goals:
+
+1. Upgrade to the latest PlantUML (1.2026.10) without changing the public HTTP API.
+2. Run PlantUML in a locked-down mode: no environment variable access, no file system access, no outbound URL fetching.
+3. Upgrade every dependency to its latest version.
+4. Ship with zero known vulnerabilities in dependencies and container images, and keep it that way automatically.
+5. Replace the web UI with a new one built from scratch.
+
+The Serverless Application Repository listing is out of scope. It can be added back later if it still makes sense.
+
+---
+
+## 1. Current state (what I found)
+
+### Code
+
+- 11 small Java classes. Each Lambda handler parses the raw API Gateway proxy event with `json-simple` and writes the proxy response by hand.
+- The handlers are packaged in one container image (Lambda `java:11` base) together with a Graphviz 2.42.3 `dot` binary built from source.
+- **There are no tests.**
+
+### Public API (the compatibility contract)
+
+All routes are `GET` under the API Gateway stage. Responses carry `Access-Control-Allow-Origin: *`.
+
+| Path | Handler | Success response | Other responses |
+|---|---|---|---|
+| `/` | UIHandler | `text/html` editor page | 301 to add a trailing slash |
+| `/uml/{encodedUml}` | UmlHandler | `text/html` page showing the decoded source, "Open in editor" button | 304 |
+| `/png/{encodedUml}`, `/img/{encodedUml}` | PngHandler | `image/png`, ETag, `Cache-Control: public, max-age=3600` | 304, 400 JSON, 422 with the error image |
+| `/svg/{encodedUml}` | SvgHandler | `image/svg+xml;charset=UTF-8` | 304, 400, 422 |
+| `/txt/{encodedUml}` | TxtHandler | `text/plain;charset=UTF-8` (UTXT ASCII art) | 304, 400, 422 |
+| `/map/{encodedUml}` | MapHandler | `text/plain;charset=UTF-8` (cmapx image map) | 304, 400, 422 |
+| `/check/{encodedUml}` | SyntaxHandler | `application/json` `{isError, errors[], diagramType, errorLocation}` | 422 with the same JSON |
+
+Other behaviour clients may rely on:
+
+- A file extension suffix on the encoded string (for example `.png`) is stripped.
+- Source that has no `@start...` line is wrapped in `@startuml`/`@enduml`.
+- ETag = type + `Version.etag()` + MD5 of the source. Diagrams with `!include http(s)://` get no ETag.
+- `?nitorStyle` on `/png` asks for a grid background (see decision D2).
+
+### Security problems
+
+- **PlantUML 1.2021.16**: many published CVEs since then (SSRF, local file read, XSS in SVG output). The default `LEGACY` security profile is active, with no explicit hardening.
+- **log4j 1.2.17** through `aws-lambda-java-log4j` 1.0.1: end of life since 2015, with several CVEs (CVE-2019-17571, CVE-2022-23302, -23305, -23307).
+- **batik-all 1.14**: CVE-2022-41704, CVE-2022-42890 and others.
+- **cxf-rt-frontend-jaxrs 3.5.0**: never imported. It pulls in about 20 transitive jars, some with CVEs.
+- **json-simple 1.1.1**: unmaintained, and it pulls `junit:4.10` into the runtime classpath.
+- **httpcore 4.4.15**: used only for its `HttpStatus` constants.
+- **npm**: both lockfiles report 70 vulnerabilities (10 critical). They come from Serverless Framework v2 and the old UI minifier toolchain.
+- **UI**: loads jQuery 2.1.1, Materialize 0.97.6 and Ace 1.2.3 from third-party CDNs, with no Subresource Integrity and no CSP. It also embeds a 1999-era JavaScript deflate implementation.
+- **UmlHandler**: builds HTML by string replacement and escapes only `& < >`.
+- **PngHandler `nitorStyle`**: shells out to `bg.sh`, which calls ImageMagick. ImageMagick is not installed in the image, so the feature silently does nothing. Temp files in `/tmp` are never deleted.
+- **Dockerfile**: downloads Graphviz from `www2.graphviz.org` over a URL that no longer works, with no checksum check.
+
+### Bugs to fix on the way (no contract change intended)
+
+- `getEtag()` decodes the source before the `try` block. Invalid encodings throw an uncaught `BadRequestException`, so the client gets a 502 from API Gateway instead of the intended 400.
+- `SyntaxChecker.checkSyntax()` only understands `@startuml`. Valid `@startmindmap`, `@startgantt` and similar diagrams are reported as errors, so `/png` and friends return **422** for them. See decision D4.
+- `UIHandler` throws a `NullPointerException` when `requestContext` is missing (for example in local testing).
+
+### What the PlantUML upgrade breaks
+
+I trial-compiled the current code against 1.2026.10. Only 2 compile errors came up:
+
+- `net.sourceforge.plantuml.LineLocation` moved to `net.sourceforge.plantuml.utils.LineLocation`.
+- `SyntaxResult.getUmlDiagramType()` became `getDiagramType()`. A probe shows it still returns the same names (`CLASS`, `SEQUENCE`, ...), so the `diagramType` field in `/check` stays compatible.
+
+`SourceStringReader.outputImage`, `FileFormatOption`, `TranscoderUtil`, `AsciiEncoder` and `Version.etag()` still exist with the same signatures.
+
+### Security behaviour of PlantUML 1.2026.10 (probe results)
+
+| Input | Default (`LEGACY`) | `SANDBOX` |
+|---|---|---|
+| `%getenv("HOME")`, `%getenv("AWS_SECRET_ACCESS_KEY")` | empty | empty |
+| `!include /etc/hostname` | fails | fails |
+| `!include https://...` | fails | fails |
+| `%file_exists("/etc/passwd")` | 0 | 0 |
+| `!include <C4/C4_Container>` (bundled stdlib) | works | works |
+
+The new version is already much stricter by default. We will still pin `SANDBOX` explicitly and test for it, so a future PlantUML default change cannot quietly loosen it.
+
+One note: outside `INSECURE`, `%getenv` can still read variables whose names start with `plantuml` (except `plantuml.security*`). We must never put anything sensitive in a variable with that prefix, and a test will check this.
+
+---
+
+## 2. Decisions needed before starting
+
+| # | Decision | Recommendation |
+|---|---|---|
+| D1 | **Deployment tooling.** Serverless Framework v2 and v3 are end of life. v4 needs a paid license for organizations above USD 2M revenue, and it accounts for most of the npm vulnerabilities. | Drop `serverless.yml` and `package.json` at the root. Keep **AWS SAM** as the only deployment path. (CDK is the alternative if we want to grow the infrastructure later.) |
+| D2 | **`?nitorStyle`.** It has been non-functional in the container image, and it is Nitor-specific. | Keep accepting the parameter so URLs do not break, but ignore it, and remove `bg.sh`/`bg.png`. If the grid background is wanted, reimplement it in Java2D with no process execution. |
+| D3 | **Layout engine.** Graphviz is a native binary we have to build and patch. PlantUML also ships Smetana (a pure Java port of Graphviz) and ELK. | Keep Graphviz as the default for output fidelity. Build a current release from source with a pinned SHA-256 in a multi-stage build. Revisit Smetana once tests can compare output. |
+| D4 | **Status code for non-`@startuml` diagrams.** Today they get 422 even when they are valid. | Determine errors from the rendered diagram (`PSystemError`) instead of `SyntaxChecker`, so valid mindmaps etc. return 200. This is a behaviour change, but a fix. Keep `/check` JSON unchanged except for correct results. |
+| D5 | **Java version.** Lambda images exist for `java:21` and `java:25`. | `java:25` (current LTS, Amazon Linux 2023). |
+| D6 | **How the UI is hosted.** | Keep it served by the UIHandler Lambda at `/` as a single self-contained HTML file, so the deployment model and URL stay the same. S3 + CloudFront is the alternative if we later want a custom domain and CDN caching. |
+
+---
+
+## 3. Work plan
+
+The order matters: lock down current behaviour with tests first, then change things.
+
+### Phase 0: Safety net (characterization tests)
+
+1. Add JUnit 5 and Surefire. Create API Gateway proxy event fixtures (JSON) for every route.
+2. Write contract tests against the **current** code (PlantUML 1.2021.16). For each route, assert:
+   - status code, `Content-Type`, CORS header, ETag/Cache-Control presence, 304 on a matching `If-None-Match`
+   - `isBase64Encoded`, the `/check` JSON field names and types
+   - image validity (PNG magic bytes, SVG parses as XML)
+   - suffix stripping, auto `@startuml` wrapping, the `/img` alias, the trailing-slash redirect on `/`
+3. Do not assert on rendered pixels or SVG content. That output legitimately changes between PlantUML versions.
+4. Add a security test suite. It should pass after Phase 2 (some cases may already pass today):
+   - `%getenv` of an AWS variable, `HOME` and a `PLANTUML_*` variable
+   - `!include` / `!includesub` of a local file, `!include` and `!includeurl` of http(s), `!import`
+   - `%load_json` of a file and a URL, `%file_exists`, `%dirpath`
+   - `<img:file:///...>` and `<img:http://...>` in creole, `sprite` from a file
+   - `!theme ... from http`
+   - SVG links containing `javascript:`
+   - Positive control: `!include <C4/...>` and the bundled themes still work.
+
+### Phase 1: Java and dependency upgrade
+
+1. `pom.xml`:
+   - Java 25 via `maven.compiler.release`
+   - `plantuml` 1.2026.10 (GPL artifact, matching this project's GPL-3.0 license). Its runtime dependencies on ELK 0.12.0 and xtext come along transitively.
+   - `aws-lambda-java-core` 1.4.1, `aws-lambda-java-events` 3.17.0
+   - Logging: `aws-lambda-java-log4j2` 1.6.5 with `log4j-api`/`log4j-core` 2.26.1, replacing log4j 1.x. Use the Lambda JSON log format. Do not log decoded diagram sources in production.
+   - `gson` 2.15.0 as the only JSON library
+   - `jlatexmath` 1.0.7 (already the latest), for `<math>`/`<latex>`
+   - **Remove**: `cxf-rt-frontend-jaxrs`, `json-simple`, `httpcore`, `aws-lambda-java-log4j`. Also remove `batik-all` once a math-in-SVG test confirms PlantUML no longer needs it (the new jar has no Batik references).
+   - Plugins on their latest versions: `maven-compiler`, `maven-surefire`, `maven-dependency`, `maven-enforcer` (require Java 25, ban duplicate classes and known-bad artifacts), `versions-maven-plugin`.
+2. Refactor `LambdaBase` to use the typed `APIGatewayProxyRequestEvent`/`APIGatewayProxyResponseEvent` from `aws-lambda-java-events` instead of hand-built JSON. Handler class names and the `handleRequest` entry points stay the same, so `template.yml` keeps working.
+3. Fix the two compile breaks and the bugs listed in section 1.
+4. Run the Phase 0 tests. The contract tests must pass unchanged, apart from D4 if accepted.
+
+### Phase 2: Security hardening
+
+1. **Pin the PlantUML security profile** in a static initializer that runs before any PlantUML class loads:
+   `System.setProperty("PLANTUML_SECURITY_PROFILE", "SANDBOX")`. Also set it as a Lambda environment variable in `template.yml`.
+   At startup, assert that `SecurityUtils.getSecurityProfile() == SANDBOX` and fail cold start otherwise (fail closed).
+2. Leave `PLANTUML_ALLOW_JAVASCRIPT_IN_LINK` unset. Keep `PLANTUML_LIMIT_SIZE` at its default or lower.
+3. **Response headers**, added without changing existing ones:
+   - all responses: `X-Content-Type-Options: nosniff`
+   - SVG: `Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; img-src data:`, so an SVG opened directly in a browser cannot run script in the API's origin
+   - HTML: a strict CSP, `frame-ancestors 'none'`, `Referrer-Policy: no-referrer`
+4. **Remove process execution**: delete `bg.sh`, the `ProcessBuilder` call and the `/tmp` file handling (D2).
+5. **Input limits**: reject encoded payloads over a fixed size (for example 64 KB) with 400. Lower the Lambda timeout from 30 s to about 15 s.
+6. **Abuse and cost protection** in `template.yml`: API Gateway stage throttling (rate and burst) and reserved concurrency on the render functions. Optionally add an AWS WAF rate-based rule as a parameter.
+7. **IAM**: keep the function roles at basic logging permissions only, and set log retention (30 days, as the Serverless config had).
+8. Remove `/uml` server-side templating (see Phase 4). The page decodes the source on the client instead, so no user content is ever inserted into server-generated HTML.
+
+### Phase 3: Container image and infrastructure
+
+1. `lambdacontainer/Dockerfile`:
+   - Builder stage on `public.ecr.aws/amazonlinux/amazonlinux:2023`. Download the latest stable Graphviz release from its official GitLab release URL, verify a pinned SHA-256, and build a static `dot`.
+   - Runtime stage on `public.ecr.aws/lambda/java:25`, pinned by digest. Install only `fontconfig` and the fonts we need.
+   - Copy `dot` to `/opt/dot_static` and keep the `GRAPHVIZ_DOT` setting. Add a test that a class diagram actually uses Graphviz under `SANDBOX` (some profiles restrict custom `dot` paths).
+2. `template.yml`:
+   - Remove the `AWS::ServerlessRepo::Application` metadata. Delete `serverlessrepo/`.
+   - Define the ECR repository in the stack, with scan on push / Amazon Inspector enhanced scanning and immutable tags. This removes the manual `aws ecr create-repository` step.
+   - Set environment variables (`stage`, `PLANTUML_SECURITY_PROFILE`), log groups with retention, throttling and outputs.
+   - Keep the REST API, paths and `x-amazon-apigateway-binary-media-types: */*` exactly as they are, so the public API is unchanged.
+3. Delete `serverless.yml`, the root `package.json`/`package-lock.json` and `test.html` (it uses removed HTML Imports and an old endpoint). Rewrite `sam-deploy.sh` against the new template (no jar check, no separate ECR login step where `sam deploy --resolve-image-repos` is enough).
+4. Replace the README's "unmaintained" warning with accurate security notes once the work ships.
+
+### Phase 4: New web UI (from scratch)
+
+Delete `ui/` and `src/main/resources/ui/` entirely, then build:
+
+- **Stack**: Vite + TypeScript, no framework, or a small one such as Preact or Lit if the UI grows. CodeMirror 6 as the editor, with a small PlantUML syntax mode. Build output is a single self-contained `index.html` (`vite-plugin-singlefile`) that `UIHandler` serves, so there are no CDN dependencies and the CSP can be strict.
+- **Encoding**: the browser-native `CompressionStream('deflate-raw')` plus PlantUML's base64 alphabet. This replaces the embedded 1999 deflate code and the Web Worker that was never shipped (`rawdeflate.js` is referenced but missing).
+- **Features**:
+  - split view: editor plus live preview, debounced, with a PNG/SVG/TXT switch
+  - inline error display from `/check` (line highlight from `errorLocation`)
+  - copy buttons for image URL, Markdown snippet and encoded string
+  - download PNG/SVG
+  - the diagram stays in the URL (shareable links) and in `localStorage`
+  - light/dark theme, keyboard shortcuts, responsive layout, accessible controls
+  - example diagrams
+- **`/uml/{encoded}`**: stays the same URL. Serve the editor page there too, decode the source on the client and open it in the editor (read-only view plus an "Edit" action). This replaces `umlsource.html` and its string templating.
+- **Build integration**: `frontend-maven-plugin` (or `exec` + `npm ci`) runs the Vite build in `process-resources`, so `mvn package` still produces everything. Commit `ui/package-lock.json`. Keep the devDependency set minimal and audit it in CI.
+- **Tests**: Vitest for the encoder (round trip against Java `TranscoderUtil` fixtures). Playwright for an end-to-end smoke test against `sam local start-api`.
+- **Design**: get a quick design review of the new UI before polishing. Nitor branding is optional, since this is a generic tool.
+
+### Phase 5: Vulnerability scanning and CI
+
+1. GitHub Actions workflow on push and PR:
+   - `mvn verify` (unit, contract and security tests)
+   - `npm ci && npm audit --audit-level=low` and Vitest in `ui/`
+   - Docker build plus a **Trivy** scan of the image (OS packages, the Graphviz build and jars), failing on any fixable HIGH/CRITICAL finding
+   - **OWASP Dependency-Check** or Trivy `fs` scan of the Maven dependency tree (Dependency-Check needs an NVD API key stored as a repository secret)
+   - CodeQL for Java and TypeScript
+   - Playwright smoke test against `sam local start-api`
+2. **Dependabot** (or Renovate) for Maven, npm, Docker base image digests and GitHub Actions, with grouped weekly PRs. A PlantUML release then shows up as a normal PR that has to pass the contract and security suites.
+3. Exit criteria: zero known vulnerabilities reported by Trivy, Dependency-Check and `npm audit` at release time. Any accepted exception is documented with a justification and an expiry date.
+
+### Phase 6: Release
+
+1. Deploy to a fresh dev stack. Run the contract suite against the deployed URL and check VS Code PlantUML extension compatibility (`plantuml.server` setting) by hand.
+2. Compare cold start and render latency against the old stack. If cold starts are too slow on Java 25, consider more memory (CPU scales with it), class data sharing (AppCDS) in the image, or moving to a zip package with SnapStart (SnapStart does not support container images).
+3. Tag `v1.0.0`, update the README and add release notes that list the intentional behaviour changes (D2, D4, new security headers, sandboxed includes).
+
+---
+
+## 4. Risks
+
+| Risk | Mitigation |
+|---|---|
+| Rendered output differs from 1.2021 (layout, fonts, error images) | Expected and accepted. Contract tests check structure, not pixels. Release notes say so. |
+| Users relied on `!include https://...` or `!includeurl` | It is a deliberate break, required by the security goal. Document it. If needed later, offer an opt-in `ALLOWLIST` profile with an explicit URL allow list as a deployment parameter. |
+| Graphviz build complexity on AL2023 | Pinned version and checksum, built in CI with a cached layer. Smetana is the fallback (D3). |
+| Java 25 cold starts with a 28 MB PlantUML jar plus ELK | Measure in Phase 6. Memory tuning and CDS first. |
+| A PlantUML upgrade loosens defaults | Explicit `SANDBOX`, a startup assertion and the security test suite on every Dependabot PR. |
+
+## 5. Rough size
+
+| Phase | Estimate |
+|---|---|
+| 0: Characterization tests | 1 day |
+| 1: Java and dependency upgrade | 1 day |
+| 2: Security hardening | 1 day |
+| 3: Container image and infrastructure | 1 to 2 days (mostly the Graphviz build) |
+| 4: New UI | 3 to 4 days |
+| 5: CI and scanning | 1 day |
+| 6: Release | 0.5 day |
+
+Phases 1 to 3 and phase 4 can run in parallel once phase 0 is done.
