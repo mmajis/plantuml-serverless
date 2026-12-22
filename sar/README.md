@@ -39,9 +39,19 @@ All of them have defaults. The most useful ones:
 |---|---|---|
 | `MemorySize` | 2048 | Memory per function in MB. More memory also means more CPU, so diagrams render faster |
 | `ThrottlingRateLimit` | 50 | Requests per second for the whole API |
-| `HostedZoneId`, `HostedZoneName`, `Subdomain` | empty | Serve the API on your own domain, in an existing Route 53 hosted zone |
+| `HostedZoneId`, `HostedZoneName` | empty | Your Route 53 hosted zone, for a custom domain |
+| `Subdomain` | plantuml | Name of the service in the hosted zone. Used only with a hosted zone |
 
 The [project's README](https://github.com/mmajis/plantuml-serverless#deploy) describes the rest.
+
+## Custom domain
+
+To serve the API on your own domain, you need a public Route 53 hosted zone in the same AWS account. Set `HostedZoneId`
+(such as `Z0123456789ABCDEFGHIJ`) and `HostedZoneName` (such as `myexample.com`), both or neither. The application creates
+the certificate, the API Gateway domain and the DNS record.
+
+The API is then at the root of `https://plantuml.myexample.com` (stack output `CustomDomainUrl`), without the `/plantuml`
+path. The `ApiUrl` address keeps working.
 
 ## Updates
 
