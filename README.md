@@ -5,13 +5,6 @@
 
 A serverless UI + API to render [PlantUML](http://plantuml.com) diagrams.
 
-> [!WARNING]
-> **Releases up to v0.3.1 are unmaintained and insecure.** They are built on an old version of PlantUML with
-> known vulnerabilities, such as server-side request forgery (SSRF) and reading files and environment variables
-> (including AWS credentials) from the server they run on. Don't deploy them.
-> The current code (version 1.0.0, not tagged yet) fixes this: latest PlantUML in its sandbox security profile,
-> current dependencies, Java 25 and AWS SAM. See [CHANGELOG.md](CHANGELOG.md) for what changed.
-
 ## Drop in replacement for official PlantUML server
 
 This can be used as a drop in replacement for scenarios
