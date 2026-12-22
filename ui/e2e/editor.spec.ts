@@ -170,7 +170,7 @@ test("copy menu gives working URLs", async ({ page, request }) => {
   await expectRendered(page);
 
   const imageUrl = await copied(page, "image");
-  expect(imageUrl).toMatch(/\/plantuml\/svg\/[0-9A-Za-z_-]+$/);
+  expect(imageUrl).toMatch(/^https?:\/\/[^/]+(\/plantuml)?\/svg\/[0-9A-Za-z_-]+$/);
   const image = await request.get(imageUrl);
   expect(image.status()).toBe(200);
   expect(image.headers()["content-type"]).toContain("image/svg+xml");
@@ -184,7 +184,7 @@ test("a shared link opens read-only and can be taken into the editor", async ({ 
   await setSource(page, "@startuml\nShared -> Diagram : hello\n@enduml");
   await expectRendered(page);
   const link = await copied(page, "share");
-  expect(link).toMatch(/\/plantuml\/uml\/[0-9A-Za-z_-]+$/);
+  expect(link).toMatch(/^https?:\/\/[^/]+(\/plantuml)?\/uml\/[0-9A-Za-z_-]+$/);
 
   await setSource(page, "@startuml\nMy -> Draft\n@enduml");
   await page.goto(link);
@@ -195,7 +195,7 @@ test("a shared link opens read-only and can be taken into the editor", async ({ 
   await expectRendered(page);
 
   await page.locator("#open-in-editor").click();
-  await expect(page).toHaveURL(/\/plantuml\/#[0-9A-Za-z_-]+$/);
+  await expect(page).toHaveURL(/^https?:\/\/[^/]+(\/plantuml)?\/#[0-9A-Za-z_-]+$/);
   await expect(page.locator("#shared-banner")).toBeHidden();
   await expect(editor(page)).toHaveAttribute("contenteditable", "true");
   await expect(editor(page)).toContainText("Shared -> Diagram : hello");

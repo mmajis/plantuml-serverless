@@ -11,6 +11,8 @@ name: Deploy
 #   2. Create the GitHub environment and set its variables from that stack's outputs:
 #      AWS_REGION, AWS_DEPLOY_ROLE_ARN, AWS_CFN_EXECUTION_ROLE_ARN, IMAGE_REPOSITORY_URI, STACK_NAME,
 #      and optionally SAM_PARAMETER_OVERRIDES (for example "MemorySize=2048 ThrottlingRateLimit=20").
+#      For a custom domain also HOSTED_ZONE_ID and HOSTED_ZONE_NAME, and SUBDOMAIN if it isn't
+#      plantuml (production) or plantuml-<environment> (other environments).
 #   3. Add protection rules to the environment, such as required reviewers and the branches allowed
 #      to deploy. The AWS role trusts only jobs that run in that environment.
 #
@@ -73,6 +75,9 @@ jobs:
       IMAGE_REPOSITORY_URI: ${{ vars.IMAGE_REPOSITORY_URI }}
       STACK_NAME: ${{ vars.STACK_NAME }}
       SAM_PARAMETER_OVERRIDES: ${{ vars.SAM_PARAMETER_OVERRIDES }}
+      HOSTED_ZONE_ID: ${{ vars.HOSTED_ZONE_ID }}
+      HOSTED_ZONE_NAME: ${{ vars.HOSTED_ZONE_NAME }}
+      SUBDOMAIN: ${{ vars.SUBDOMAIN }}
       TARGET_ENVIRONMENT: ${{ inputs.environment }}
     steps:
       - name: Check the environment's settings
@@ -83,6 +88,10 @@ jobs:
           done
           if [ -n "${missing}" ]; then
             echo "::error::GitHub environment '${TARGET_ENVIRONMENT}' lacks the variables:${missing}"
+            exit 1
+          fi
+          if [[ (-n "${HOSTED_ZONE_ID}" && -z "${HOSTED_ZONE_NAME}") || (-z "${HOSTED_ZONE_ID}" && -n "${HOSTED_ZONE_NAME}") ]]; then
+            echo "::error::set both HOSTED_ZONE_ID and HOSTED_ZONE_NAME for a custom domain, or neither"
             exit 1
           fi
           # Production deploys only from master, also if the environment's branch rule is missing.
@@ -193,22 +202,35 @@ jobs:
 
       - name: Deploy
         run: |
-          overrides=()
-          if [ -n "${SAM_PARAMETER_OVERRIDES}" ]; then
-            read -r -a overrides <<< "${SAM_PARAMETER_OVERRIDES}"
-            overrides=(--parameter-overrides "${overrides[@]}")
+          read -r -a overrides <<< "${SAM_PARAMETER_OVERRIDES}"
+          # Always passed, also when empty: a parameter that is left out keeps its previous value, so the
+          # custom domain would stay after its variables are removed.
+          overrides+=("HostedZoneId=\"${HOSTED_ZONE_ID}\"" "HostedZoneName=\"${HOSTED_ZONE_NAME}\"")
+          if [ -n "${HOSTED_ZONE_ID}" ]; then
+            if [ -z "${SUBDOMAIN}" ]; then
+              case "${TARGET_ENVIRONMENT}" in
+                production) SUBDOMAIN=plantuml ;;
+                *) SUBDOMAIN="plantuml-${TARGET_ENVIRONMENT,,}" ;;
+              esac
+            fi
+            overrides+=("Subdomain=${SUBDOMAIN}")
           fi
           sam deploy --config-env ci \
             --stack-name "${STACK_NAME}" \
             --image-repository "${IMAGE_REPOSITORY_URI}" \
             --role-arn "${AWS_CFN_EXECUTION_ROLE_ARN}" \
-            "${overrides[@]}"
+            --parameter-overrides "${overrides[@]}"
 
+      # The custom domain if there is one, so that the checks below cover it.
       - name: Read the API URL
         id: stack
         run: |
-          url=$(aws cloudformation describe-stacks --stack-name "${STACK_NAME}" \
-            --query "Stacks[0].Outputs[?OutputKey=='ApiUrl'].OutputValue" --output text)
+          output() {
+            aws cloudformation describe-stacks --stack-name "${STACK_NAME}" \
+              --query "Stacks[0].Outputs[?OutputKey=='$1'].OutputValue" --output text
+          }
+          url=$(output CustomDomainUrl)
+          [ -n "${url}" ] || url=$(output ApiUrl)
           echo "url=${url}/" >> "${GITHUB_OUTPUT}"
           echo "Deployed to ${url}/" >> "${GITHUB_STEP_SUMMARY}"
 

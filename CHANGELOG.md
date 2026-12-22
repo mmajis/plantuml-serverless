@@ -54,6 +54,7 @@ Upgrade from any earlier release: versions up to 0.3.1 are insecure.
 - New template parameters: `MemorySize` (default 2048 MB, see the README for cold start measurements),
   `ThrottlingRateLimit`, `ThrottlingBurstLimit`, `ReservedConcurrency`, `LogRetentionInDays` and `LogLevel`.
   Logs are JSON.
+- Optional custom domain in an existing Route 53 hosted zone (`HostedZoneId`, `HostedZoneName` and `Subdomain`).
 - Optional deployment from GitHub Actions with OpenID Connect, without stored AWS keys
   (`deploy/github-deploy-role.yml`, `.github/workflows/deploy.yml`).
 - `master` is deployed to the `dev` environment automatically after CI passes, with the

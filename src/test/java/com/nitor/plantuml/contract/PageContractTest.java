@@ -33,6 +33,14 @@ class PageContractTest {
     }
 
     @Test
+    void uiServesEditorPageAtTheRootOfACustomDomain() {
+        ApiResponse response = Lambda.ui("/");
+
+        assertEquals(200, response.statusCode, response::toString);
+        assertEquals("text/html", response.header("Content-Type").orElse(null));
+    }
+
+    @Test
     void umlPageIsServedWithCacheHeaders() {
         ApiResponse response = Lambda.get("uml", Diagrams.SEQUENCE);
 

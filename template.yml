@@ -41,8 +41,39 @@ Parameters:
     Description: >-
       Application log level. DEBUG adds syntax check results and response headers. Syntax errors
       can quote parts of the diagram source.
+  HostedZoneId:
+    Type: String
+    Default: ''
+    AllowedPattern: '^(Z[A-Z0-9]{1,31})?$'
+    ConstraintDescription: must be a Route 53 hosted zone ID such as Z0123456789ABCDEFGHIJ, or empty.
+    Description: >-
+      Optional: ID of an existing public Route 53 hosted zone in this account, to serve the API at
+      Subdomain.HostedZoneName. Needs HostedZoneName too. Empty for no custom domain.
+  HostedZoneName:
+    Type: String
+    Default: ''
+    AllowedPattern: '^([a-z0-9-]+(\.[a-z0-9-]+)+)?$'
+    ConstraintDescription: must be a lower-case domain name without a trailing dot, or empty.
+    Description: >-
+      Domain name of the hosted zone, for example myexample.com. CloudFormation cannot look it up from the ID.
+  Subdomain:
+    Type: String
+    Default: plantuml
+    AllowedPattern: '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$'
+    ConstraintDescription: must be a single lower-case DNS label, such as plantuml-dev.
+    Description: >-
+      Name of the service in the hosted zone, for example plantuml-dev. Used only with a hosted zone.
+
+Rules:
+  HostedZoneIdAndName:
+    Assertions:
+      - Assert: !Or
+          - !And [!Equals [!Ref HostedZoneId, ''], !Equals [!Ref HostedZoneName, '']]
+          - !And [!Not [!Equals [!Ref HostedZoneId, '']], !Not [!Equals [!Ref HostedZoneName, '']]]
+        AssertDescription: Set both HostedZoneId and HostedZoneName for a custom domain, or neither.
 
 Conditions:
+  HasCustomDomain: !Not [!Equals [!Ref HostedZoneId, '']]
   HasReservedConcurrency: !Not [!Equals [!Ref ReservedConcurrency, 0]]
 
 Globals:
@@ -166,6 +197,49 @@ Resources:
                   contentHandling: CONVERT_TO_BINARY
           x-amazon-apigateway-binary-media-types:
             - "*/*"
+
+  # Optional custom domain in an existing hosted zone. The domain is Regional, although the API is
+  # edge-optimized, so that its certificate can be in this stack's region (edge-optimized domains
+  # need one in us-east-1).
+  Certificate:
+    Type: AWS::CertificateManager::Certificate
+    Condition: HasCustomDomain
+    Properties:
+      DomainName: !Sub "${Subdomain}.${HostedZoneName}"
+      ValidationMethod: DNS
+      DomainValidationOptions:
+        - DomainName: !Sub "${Subdomain}.${HostedZoneName}"
+          HostedZoneId: !Ref HostedZoneId
+
+  CustomDomain:
+    Type: AWS::ApiGateway::DomainName
+    Condition: HasCustomDomain
+    Properties:
+      DomainName: !Sub "${Subdomain}.${HostedZoneName}"
+      RegionalCertificateArn: !Ref Certificate
+      SecurityPolicy: TLS_1_2
+      EndpointConfiguration:
+        Types: [REGIONAL]
+
+  # No BasePath: the custom domain serves the stage at its root, without /plantuml.
+  CustomDomainMapping:
+    Type: AWS::ApiGateway::BasePathMapping
+    Condition: HasCustomDomain
+    Properties:
+      DomainName: !Ref CustomDomain
+      RestApiId: !Ref PlantUMLAPI
+      Stage: !Ref PlantUMLAPI.Stage
+
+  CustomDomainRecordA:
+    Type: AWS::Route53::RecordSet
+    Condition: HasCustomDomain
+    Properties:
+      HostedZoneId: !Ref HostedZoneId
+      Name: !Ref CustomDomain
+      Type: A
+      AliasTarget:
+        DNSName: !GetAtt CustomDomain.RegionalDomainName
+        HostedZoneId: !GetAtt CustomDomain.RegionalHostedZoneId
 
   # One role for all functions: they only write their own logs.
   FunctionRole:
@@ -425,6 +499,10 @@ Outputs:
   ApiUrl:
     Description: URL of your API endpoint
     Value: !Sub "https://${PlantUMLAPI}.execute-api.${AWS::Region}.amazonaws.com/plantuml"
+  CustomDomainUrl:
+    Condition: HasCustomDomain
+    Description: URL of your API endpoint on the custom domain
+    Value: !Sub "https://${CustomDomain}"
   ExampleDiagram:
     Description: Example URL to render a PlantUML diagram
     Value: !Sub "https://${PlantUMLAPI}.execute-api.${AWS::Region}.amazonaws.com/plantuml/png/SyfFKj2rKt3CoKnELR1Io4ZDoSa70000"

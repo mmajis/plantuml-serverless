@@ -34,8 +34,30 @@ Parameters:
       ARN of an existing IAM OIDC provider for token.actions.githubusercontent.com. Leave empty to
       create one. An account can have only one, so the second stack of this template (or an account
       that already uses GitHub OIDC) passes the ARN here.
+  HostedZoneId:
+    Type: String
+    Default: ''
+    AllowedPattern: '^(Z[A-Z0-9]{1,31})?$'
+    Description: >-
+      Optional: ID of the existing Route 53 hosted zone for the service's custom domain. Lets deployments
+      manage the records of CustomDomainName in it, and no others.
+  CustomDomainName:
+    Type: String
+    Default: ''
+    AllowedPattern: '^([a-z0-9-]+(\.[a-z0-9-]+)+)?$'
+    Description: >-
+      The service's full custom domain name in that hosted zone, for example plantuml-dev.myexample.com.
+
+Rules:
+  HostedZoneIdAndDomainName:
+    Assertions:
+      - Assert: !Or
+          - !And [!Equals [!Ref HostedZoneId, ''], !Equals [!Ref CustomDomainName, '']]
+          - !And [!Not [!Equals [!Ref HostedZoneId, '']], !Not [!Equals [!Ref CustomDomainName, '']]]
+        AssertDescription: Set both HostedZoneId and CustomDomainName for a custom domain, or neither.
 
 Conditions:
+  HasCustomDomain: !Not [!Equals [!Ref HostedZoneId, '']]
   CreateOIDCProvider: !Equals [!Ref OIDCProviderArn, '']
 
 Resources:
@@ -203,6 +225,85 @@ Resources:
                   - !Sub "arn:${AWS::Partition}:apigateway:${AWS::Region}::/restapis"
                   - !Sub "arn:${AWS::Partition}:apigateway:${AWS::Region}::/restapis/*"
                   - !Sub "arn:${AWS::Partition}:apigateway:${AWS::Region}::/tags/*"
+
+  # Only with a custom domain. Limited to that one name, except where AWS has no way to: certificate
+  # ARNs are random, and creating a domain name is allowed on the collection. (ACM does not
+  # delete certificates that are in use.)
+  CustomDomainPolicy:
+    Type: AWS::IAM::RolePolicy
+    Condition: HasCustomDomain
+    Properties:
+      RoleName: !Ref CloudFormationExecutionRole
+      PolicyName: custom-domain
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: RequestCertificate
+            Effect: Allow
+            Action: acm:RequestCertificate
+            Resource: "*"
+            Condition:
+              ForAllValues:StringEquals:
+                acm:DomainNames: [!Ref CustomDomainName]
+          - Sid: Certificates
+            Effect: Allow
+            Action:
+              - acm:DescribeCertificate
+              - acm:DeleteCertificate
+              - acm:UpdateCertificateOptions
+              - acm:AddTagsToCertificate
+              - acm:RemoveTagsFromCertificate
+              - acm:ListTagsForCertificate
+            Resource: !Sub "arn:${AWS::Partition}:acm:${AWS::Region}:${AWS::AccountId}:certificate/*"
+          - Sid: CreateDomain
+            Effect: Allow
+            Action: apigateway:POST
+            Resource: !Sub "arn:${AWS::Partition}:apigateway:${AWS::Region}::/domainnames"
+          - Sid: Domain
+            Effect: Allow
+            Action:
+              - apigateway:GET
+              - apigateway:POST
+              - apigateway:PUT
+              - apigateway:PATCH
+              - apigateway:DELETE
+              - apigateway:AddCertificateToDomain
+              - apigateway:RemoveCertificateFromDomain
+            Resource:
+              - !Sub "arn:${AWS::Partition}:apigateway:${AWS::Region}::/domainnames/${CustomDomainName}"
+              - !Sub "arn:${AWS::Partition}:apigateway:${AWS::Region}::/domainnames/${CustomDomainName}/*"
+          # API Gateway creates this role with the first custom domain in an account, unless it exists.
+          - Sid: ApiGatewayServiceRole
+            Effect: Allow
+            Action: iam:CreateServiceLinkedRole
+            Resource: !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/aws-service-role/ops.apigateway.amazonaws.com/AWSServiceRoleForAPIGateway"
+            Condition:
+              StringEquals:
+                iam:AWSServiceName: ops.apigateway.amazonaws.com
+          # The alias record of the domain, and the CNAME record that validates its certificate.
+          - Sid: ChangeRecords
+            Effect: Allow
+            Action: route53:ChangeResourceRecordSets
+            Resource: !Sub "arn:${AWS::Partition}:route53:::hostedzone/${HostedZoneId}"
+            Condition:
+              ForAllValues:StringLike:
+                route53:ChangeResourceRecordSetsNormalizedRecordNames:
+                  - !Ref CustomDomainName
+                  - !Sub "_*.${CustomDomainName}"
+          - Sid: ReadZone
+            Effect: Allow
+            Action:
+              - route53:GetHostedZone
+              - route53:ListResourceRecordSets
+            Resource: !Sub "arn:${AWS::Partition}:route53:::hostedzone/${HostedZoneId}"
+          - Sid: ReadChanges
+            Effect: Allow
+            Action: route53:GetChange
+            Resource: !Sub "arn:${AWS::Partition}:route53:::change/*"
+          - Sid: ListZones
+            Effect: Allow
+            Action: route53:ListHostedZones
+            Resource: "*"
 
   # The role the deploy workflow assumes. It can push the image, run change sets on its one stack
   # through the execution role above, and read the stack's outputs.

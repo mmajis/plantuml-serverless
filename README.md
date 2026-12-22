@@ -181,9 +181,29 @@ Template parameters:
 | `ReservedConcurrency` | 0 (unset) | Reserved and maximum concurrency for each of the 8 functions |
 | `LogRetentionInDays` | 30 | Retention of the function log groups |
 | `LogLevel` | INFO | Application log level. Logs are JSON. |
+| `HostedZoneId` | empty | ID of an existing Route 53 hosted zone, for a [custom domain](#custom-domain) |
+| `HostedZoneName` | empty | Domain name of that hosted zone, such as `myexample.com` |
+| `Subdomain` | plantuml | Name of the service in the hosted zone. Used only with a hosted zone |
 
 Turn on ECR image scanning for the repository SAM creates (or account-wide enhanced scanning) to get
 notified about vulnerabilities found after deployment.
+
+### Custom domain
+
+By default the API has only its `execute-api` URL. To serve it on your own domain as well, pass an existing public
+Route 53 hosted zone in the same AWS account. The deployment never creates a hosted zone. Both the ID and the name
+are needed, because CloudFormation can't look up one from the other:
+
+```bash
+sam deploy --parameter-overrides HostedZoneId=Z0123456789ABCDEFGHIJ HostedZoneName=myexample.com Subdomain=plantuml-dev
+```
+
+This serves the API at the root of `https://plantuml-dev.myexample.com` (stack output `CustomDomainUrl`), without the
+`/plantuml` path: a diagram is at `https://plantuml-dev.myexample.com/svg/<encoded>`. The stack creates a certificate,
+an API Gateway custom domain and an alias record. The `execute-api` URL keeps working.
+
+To remove the domain, deploy with `HostedZoneId=\"\" HostedZoneName=\"\"`. Leaving the parameters out keeps their previous
+values. The CNAME record that validated the certificate stays in the hosted zone and can be deleted by hand.
 
 ### Deploy from GitHub Actions
 
@@ -206,9 +226,25 @@ deploying, it checks the live API and runs the browser tests against it. One-tim
 2. In the repository settings, create the GitHub environment (`dev` here) and set its variables from the stack
    outputs: `AWS_REGION`, `AWS_DEPLOY_ROLE_ARN`, `AWS_CFN_EXECUTION_ROLE_ARN`, `IMAGE_REPOSITORY_URI` and
    `STACK_NAME`. Optionally set `SAM_PARAMETER_OVERRIDES`, for example `MemorySize=2048 ThrottlingRateLimit=20`.
+   For a custom domain, see below.
 3. Add protection rules to the environment: required reviewers, and the branches allowed to deploy. The
    workflow also refuses to deploy `production` from any branch but `master`.
 4. Run the **Deploy** workflow from the Actions tab and pick the environment.
+
+For a [custom domain](#custom-domain), first allow it in the role stack from step 1. This lets deployments manage
+the records of this one name in the hosted zone, and no others:
+
+```bash
+aws cloudformation deploy --stack-name plantuml-dev-github --template-file deploy/github-deploy-role.yml \
+  --capabilities CAPABILITY_IAM \
+  --parameter-overrides HostedZoneId=Z0123456789ABCDEFGHIJ CustomDomainName=plantuml-dev.myexample.com
+```
+
+Then set the variables `HOSTED_ZONE_ID` and `HOSTED_ZONE_NAME` in the GitHub environment and deploy. The subdomain is
+`plantuml` for the `production` environment and `plantuml-<environment>` for others, such as `plantuml-dev`; set the
+variable `SUBDOMAIN` to use another one. The checks after the deployment then run against the custom domain. To remove
+the domain, delete the variables and deploy, and only then remove it from the role stack. To change its name, remove
+the old one first.
 
 Every push to `master`, such as a merged pull request, is deployed to `dev` automatically after the CI build, tests and
 image scan pass (the `deploy-dev` job in [`ci.yml`](.github/workflows/ci.yml)). It deploys the image that CI built and
