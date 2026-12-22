@@ -191,8 +191,8 @@ notified about vulnerabilities found after deployment.
 ### Deploy from GitHub Actions
 
 [`.github/workflows/deploy.yml`](.github/workflows/deploy.yml) deploys to a GitHub environment with
-short-lived AWS credentials from GitHub's OpenID Connect provider, so no AWS keys are stored in GitHub. Before
-it deploys, it runs the tests, the smoke test and the vulnerability gate on the exact image it pushes. After
+short-lived AWS credentials from GitHub's OpenID Connect provider, so no AWS keys are stored in GitHub. The tests,
+the smoke test and the vulnerability gate always run before a deployment, on the exact image it pushes. After
 deploying, it checks the live API and runs the browser tests against it. One-time setup per environment:
 
 1. In the AWS account, create a stack from [`deploy/github-deploy-role.yml`](deploy/github-deploy-role.yml).
@@ -214,7 +214,8 @@ deploying, it checks the live API and runs the browser tests against it. One-tim
 4. Run the **Deploy** workflow from the Actions tab and pick the environment.
 
 Every push to `master`, such as a merged pull request, is deployed to `dev` automatically after the CI build, tests and
-image scan pass (the `deploy-dev` job in [`ci.yml`](.github/workflows/ci.yml)). If `dev` has required reviewers, the
+image scan pass (the `deploy-dev` job in [`ci.yml`](.github/workflows/ci.yml)). It deploys the image that CI built and
+scanned, without building it again. A deployment started by hand builds and scans its own image. If `dev` has required reviewers, the
 deployment waits for their approval. If a check fails after the deployment, the run fails but the new version stays
 deployed. Other environments are deployed by hand.
 

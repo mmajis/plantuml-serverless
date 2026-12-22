@@ -53,6 +53,7 @@ Upgrade from any earlier release: versions up to 0.3.1 are insecure.
   Logs are JSON.
 - Optional deployment from GitHub Actions with OpenID Connect, without stored AWS keys
   (`deploy/github-deploy-role.yml`, `.github/workflows/deploy.yml`).
-- `master` is deployed to the `dev` environment automatically after CI passes.
+- `master` is deployed to the `dev` environment automatically after CI passes, with the
+  image that CI tested and scanned.
 - Tests: API contract and security suites, browser tests, a container smoke test and a check for deployed APIs
   (`scripts/api-check.py`).
