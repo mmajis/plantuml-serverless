@@ -48,6 +48,39 @@ The diagram is kept in the URL and in the browser's local storage. "Link to this
 The page loads nothing from other origins. It is one HTML file built from `ui/` (TypeScript, Vite, CodeMirror 6), with a
 Content-Security-Policy that allows only its own script and style, by hash.
 
+## Nitor theme
+
+`!theme nitor` gives a diagram the Nitor brand colours, and `!theme nitor-dark` the dark version:
+
+![The nitor theme in light and dark](docs/nitor-theme.png)
+
+```
+@startuml
+!theme nitor
+[Web] --> [API]
+component "Payments" as Pay <<highlight>>
+[API] --> Pay
+@enduml
+```
+
+The base is neutral and red is the accent. These stereotypes style single elements:
+
+| Stereotype | Look |
+| --- | --- |
+| `<<highlight>>` | Light red tint with a red border. The usual choice |
+| `<<accent>>` | Solid brand red. At most one per diagram |
+| `<<primary>>` | Black (light grey in the dark version) |
+| `<<muted>>` | Grey, for things in the background |
+
+- For slides, put `!$NITOR_BG = "transparent"` on the line before `!theme`.
+- For C4 diagrams, put `!theme` before `!include <C4/...>`. C4 then uses the theme's greys, darker for outer levels
+  (lighter in the dark version).
+- Without a `!theme` line, diagrams look the same as before.
+
+The colours come from the `@nitorcreations/brand` tokens. The brand doesn't define diagram styling, so how they are used
+is decided in [the theme file](src/main/resources/themes/puml-theme-nitor.puml). The theme uses a generic sans-serif
+font, because the brand fonts aren't installed on the server.
+
 ## Build
 
 Requires JDK 25 and Docker. Maven comes with the wrapper, and it downloads the pinned Node.js (26 LTS) and npm for the
