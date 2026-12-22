@@ -57,8 +57,9 @@ Upgrade from any earlier release: versions up to 0.3.1 are insecure.
 ### Operations
 
 - Java 25 on the AWS Lambda `java:25` base image (Amazon Linux 2023). The image no longer contains Graphviz.
-- Deployed with AWS SAM only. The Serverless Framework configuration and the AWS Serverless Application
-  Repository listing are gone.
+- Deployed with AWS SAM only. The Serverless Framework configuration is gone.
+- The AWS Serverless Application Repository listing, which was removed, can be published again: `scripts/build-sar.py`
+  repackages the container image as .zip functions with a font layer.
 - New template parameters: `MemorySize` (default 2048 MB, see the README for cold start measurements),
   `ThrottlingRateLimit`, `ThrottlingBurstLimit`, `ReservedConcurrency`, `LogRetentionInDays` and `LogLevel`.
   Logs are JSON.
