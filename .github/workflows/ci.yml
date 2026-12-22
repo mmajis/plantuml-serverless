@@ -3,6 +3,7 @@ name: CI
 # Builds and tests everything, builds the container image, runs the smoke test against it and
 # scans it for known vulnerabilities. Runs on every push and pull request, and once a week on
 # master so that newly published vulnerabilities and base image fixes are picked up.
+# A push to master, such as a merged pull request, is then deployed to dev.
 
 on:
   push:
@@ -218,3 +219,16 @@ jobs:
         with:
           sarif_file: trivy.sarif
           category: trivy-image
+
+  # Deploys master to the dev environment once the jobs above have passed. Only for pushes, so the
+  # weekly scan doesn't deploy. Production is deployed by hand with the Deploy workflow.
+  deploy-dev:
+    name: Deploy to dev
+    needs: [verify, image]
+    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/master' }}
+    permissions:
+      contents: read
+      id-token: write # request the OIDC token that the AWS role trusts
+    uses: ./.github/workflows/deploy.yml
+    with:
+      environment: dev

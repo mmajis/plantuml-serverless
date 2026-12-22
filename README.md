@@ -213,6 +213,11 @@ deploying, it checks the live API and runs the browser tests against it. One-tim
    workflow also refuses to deploy `production` from any branch but `master`.
 4. Run the **Deploy** workflow from the Actions tab and pick the environment.
 
+Every push to `master`, such as a merged pull request, is deployed to `dev` automatically after the CI build, tests and
+image scan pass (the `deploy-dev` job in [`ci.yml`](.github/workflows/ci.yml)). If `dev` has required reviewers, the
+deployment waits for their approval. If a check fails after the deployment, the run fails but the new version stays
+deployed. Other environments are deployed by hand.
+
 ### Check a deployment
 
 `scripts/api-check.py` checks a deployed API over HTTP: every route, binary PNG responses, security headers,

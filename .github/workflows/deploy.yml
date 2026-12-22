@@ -3,6 +3,8 @@ name: Deploy
 # Deploys the stack to a GitHub environment (for example dev or production) with short-lived AWS
 # credentials from GitHub's OpenID Connect provider: no AWS keys are stored anywhere.
 #
+# Runs by hand for any environment. ci.yml also calls it to deploy master to dev after its checks pass.
+#
 # One-time setup per environment (README.md, "Deploy from GitHub Actions"):
 #   1. Create a stack from deploy/github-deploy-role.yml in the AWS account.
 #   2. Create the GitHub environment and set its variables from that stack's outputs:
@@ -22,12 +24,14 @@ on:
         description: GitHub environment to deploy to
         type: environment
         required: true
+  workflow_call:
+    inputs:
+      environment:
+        description: GitHub environment to deploy to
+        type: string
+        required: true
 
 permissions: {}
-
-concurrency:
-  group: deploy-${{ inputs.environment }}
-  cancel-in-progress: false
 
 defaults:
   run:
@@ -45,6 +49,10 @@ jobs:
     name: Deploy to ${{ inputs.environment }}
     runs-on: ubuntu-24.04
     timeout-minutes: 40
+    # One deployment per environment at a time, started by hand or by CI. The newest waiting one runs next.
+    concurrency:
+      group: deploy-${{ inputs.environment }}
+      cancel-in-progress: false
     environment:
       name: ${{ inputs.environment }}
       url: ${{ steps.stack.outputs.url }}
