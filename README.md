@@ -145,7 +145,7 @@ Template parameters:
 
 | Parameter | Default | Purpose |
 |---|---|---|
-| `MemorySize` | 2048 | Memory per function in MB. CPU scales with it, and rendering is CPU bound: cold starts take about 6 s at 512 MB and 1.2 s at 2048 MB, at about the same cost per request |
+| `MemorySize` | 2048 | Memory per function in MB. CPU scales with it, and rendering is CPU bound: in the Lambda emulator, cold starts take about 6 s at 512 MB and 1.2 s at 2048 MB, at about the same cost per request. On Lambda, the first request after a deployment also loads the new image (2 to 6.5 s measured) |
 | `ThrottlingRateLimit` | 50 | Requests per second for the whole API stage |
 | `ThrottlingBurstLimit` | 100 | Burst above the rate limit |
 | `ReservedConcurrency` | 0 (unset) | Reserved and maximum concurrency for each of the 8 functions |
@@ -183,8 +183,10 @@ deploying, it checks the live API and runs the browser tests against it. One-tim
 ### Check a deployment
 
 `scripts/api-check.py` checks a deployed API over HTTP: every route, binary PNG responses, security headers,
-gzip and ETags, error responses, and that `%getenv` cannot read the function's environment. Run right after a
-deployment, its first requests show cold start times:
+gzip and ETags, error responses, and that `%getenv` cannot read the function's environment. It waits while API
+Gateway is still propagating a new deployment (403 `MissingAuthenticationTokenException` on every route). Run right
+after a deployment, its first requests show cold start times. Every time includes the network, so it also prints a
+baseline: a request the gateway answers without a function.
 
 ```bash
 scripts/api-check.py https://abc123.execute-api.eu-north-1.amazonaws.com/plantuml

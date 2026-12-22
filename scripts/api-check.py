@@ -68,13 +68,38 @@ def get(url, headers=None):
     return status, {name.lower(): value for name, value in raw_headers.items()}, body, seconds
 
 
+# API Gateway answers 403 with this error type for routes it does not know. Right after a deployment
+# an edge-optimized API gives it for every route for a few seconds, before the stage has propagated.
+NOT_YET_ROUTED = "MissingAuthenticationTokenException"
+PROPAGATION_WAIT = 90
+
+
+def get_when_routed(url, headers=None):
+    """Like get(), but waits out API Gateway's propagation after a deployment. The retried
+    requests never reach a function, so the first answer that does still shows a cold start."""
+    deadline = time.time() + PROPAGATION_WAIT
+    while True:
+        status, response_headers, body, seconds = get(url, headers)
+        if status != 403 or response_headers.get("x-amzn-errortype") != NOT_YET_ROUTED or time.time() > deadline:
+            return status, response_headers, body, seconds
+        time.sleep(3)
+
+
+def network_baseline(base):
+    """Median time of a request that API Gateway answers itself, without a function: the network
+    and gateway part of every timing below. Locally, an unknown route answers the same way."""
+    times = [get(base + "/no-such-route")[3] for _ in range(5)]
+    return statistics.median(times)
+
+
 class Checker:
     def __init__(self, base):
         self.base = base.rstrip("/")
         self.results = []  # (name, ok, detail, seconds)
+        self.baseline = 0.0
 
     def check(self, name, path, want_status, checks=(), headers=None):
-        status, response_headers, body, seconds = get(self.base + path, headers)
+        status, response_headers, body, seconds = get_when_routed(self.base + path, headers)
         problems = []
         if status != want_status:
             problems.append("status %s, wanted %s" % (status, want_status))
@@ -149,6 +174,9 @@ def run(base):
     checker = Checker(base)
     seq, classes = encode(SEQUENCE), encode(CLASSES)
 
+    baseline = network_baseline(checker.base)
+    checker.baseline = baseline
+    print("Network baseline (a request the gateway answers without a function): %.0f ms" % (baseline * 1000))
     print("First request per route (cold right after a deployment):")
     checker.check("GET / without trailing slash", "", 301, [header("location", "/plantuml/")])
     _, page_headers, _ = checker.check("GET / (editor page, gzip)", "/", 200,
@@ -183,7 +211,8 @@ def run(base):
         if status == 200:
             warm.append(seconds)
     if warm:
-        print("svg, 10 new diagrams: median %.0f ms, max %.0f ms" % (statistics.median(warm) * 1000, max(warm) * 1000))
+        print("svg, 10 new diagrams: median %.0f ms, max %.0f ms (baseline %.0f ms)"
+              % (statistics.median(warm) * 1000, max(warm) * 1000, baseline * 1000))
     return checker, warm
 
 
@@ -191,7 +220,10 @@ def write_summary(checker, warm):
     path = os.environ.get("GITHUB_STEP_SUMMARY")
     if not path:
         return
-    lines = ["## API check", "", "| Check | Result | Time |", "|---|---|---|"]
+    lines = ["## API check", "",
+             "Network baseline (a request the gateway answers without a function): %.0f ms. "
+             "Every time below includes it." % (checker.baseline * 1000), "",
+             "| Check | Result | Time |", "|---|---|---|"]
     for name, ok, detail, seconds in checker.results:
         lines.append("| %s | %s | %.0f ms |" % (name, "OK" if ok else "FAIL: " + detail, seconds * 1000))
     if warm:
