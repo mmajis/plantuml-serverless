@@ -42,7 +42,7 @@ HEADER = "# Generated from template.yml by scripts/build-sar.py. Do not edit.\n"
 METADATA = """\
 Metadata:
   AWS::ServerlessRepo::Application:
-    Name: plantuml-render
+    Name: plantuml-serverless
     Description: >-
       Your own PlantUML server: a diagram rendering API (PNG, SVG, text) and a web editor on API Gateway and Lambda.
       Works with tools that take a PlantUML server URL.
