@@ -40,6 +40,7 @@ Upgrade from any earlier release: versions up to 0.3.1 are insecure.
 - New web editor, written from scratch: live preview in SVG, PNG or ASCII art, syntax errors marked on their
   line, nine examples, copy menu (share link, image URL, Markdown, HTML, encoded string, source), download, zoom,
   light and dark themes, Vim and Emacs keybindings, and a layout for phones.
+- The editor uses the Nitor brand colours, in light and dark.
 - Shared links (`/uml/{encoded}`) open the diagram read-only, with a button to edit it. Old links and drafts
   saved by the previous editor still work.
 
