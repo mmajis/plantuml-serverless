@@ -1,0 +1,15 @@
+# Accepted vulnerability exceptions for Trivy scans (see docs/MODERNIZATION_PLAN.md, Phase 5).
+# Every entry needs a justification and an expiry date. When it expires, the scan fails again
+# and the exception has to be reviewed.
+vulnerabilities:
+  - id: CVE-2026-102554
+    paths:
+      - "**/plantuml-1.2026.10.jar"
+    statement: >-
+      Guava 33.6.0 is bundled (not relocated) inside the PlantUML jar, so we cannot upgrade it
+      ourselves. The flaw needs Java object deserialization of an attacker-controlled stream
+      (CompactHashMap, CompactHashSet, MapMakerInternalMap). Nothing in this service deserializes
+      request data with Java serialization: requests are parsed as JSON with Gson, PlantUML builds
+      ELK graphs through the API, and the default layout engine is Smetana. Remove this entry when
+      a PlantUML release bundles Guava 33.7.2 or later.
+    expired_at: 2027-03-31

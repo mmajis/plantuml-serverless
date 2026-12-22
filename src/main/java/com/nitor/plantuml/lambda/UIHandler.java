@@ -2,36 +2,36 @@ package com.nitor.plantuml.lambda;
 
 import com.amazonaws.services.lambda.runtime.Context;
 import com.amazonaws.services.lambda.runtime.RequestStreamHandler;
-import org.apache.http.HttpStatus;
-import org.apache.log4j.Logger;
-import org.json.simple.JSONObject;
+import com.google.gson.JsonObject;
 
-import java.io.*;
-import java.util.stream.Stream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.util.Map;
 
-public class UIHandler extends LambdaBase implements RequestStreamHandler  {
+/** GET /: the editor page. */
+public class UIHandler extends LambdaBase implements RequestStreamHandler {
 
-  private static final Logger logger = Logger.getLogger(UIHandler.class);
-  private static final String CONTENT_CLASSPATH = "/ui/index.html";
-
-  @Override
-  public void handleRequest(InputStream inputStream, OutputStream outputStream, Context context) throws IOException {
-    JSONObject event = parseEvent(inputStream);
-    String path = (String)((JSONObject)event.get("requestContext")).get("path");
-    logger.debug("Path: " + path);
-    if (path != null && !path.endsWith("/")) {
-      sendRedirectResponse(outputStream, path + "/");
-      return;
+    @Override
+    public void handleRequest(InputStream inputStream, OutputStream outputStream, Context context) throws IOException {
+        try {
+            JsonObject event = parseEvent(inputStream);
+            String path = getRequestPath(event);
+            if (path != null && !path.endsWith("/")) {
+                sendRedirectResponse(outputStream, path + "/");
+                return;
+            }
+            EditorPage page = EditorPage.get();
+            String etag = "ui-" + page.version();
+            if (isMatchingEtag(event, etag)) {
+                send304Response(outputStream);
+                return;
+            }
+            // Browsers revalidate on every visit (a 304 when nothing changed), so a new UI shows up
+            // right after a deployment.
+            sendPageResponse(outputStream, event, page, Map.of("ETag", etag, "Cache-Control", "no-cache"));
+        } catch (IOException | RuntimeException e) {
+            sendInternalErrorResponse(outputStream, e);
+        }
     }
-
-    InputStream content = this.getClass().getResourceAsStream(CONTENT_CLASSPATH);
-    BufferedReader br = new BufferedReader(new InputStreamReader((content)));
-    StringBuffer sb = new StringBuffer();
-
-    Stream<String> stream = br.lines();
-    stream.forEach(l -> sb.append(l));
-
-    sendHTMLResponse(outputStream, sb.toString(), String.valueOf(HttpStatus.SC_OK));
-    content.close();
-  }
 }

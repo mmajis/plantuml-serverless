@@ -1,0 +1,216 @@
+#!/usr/bin/env python3
+"""Checks a running PlantUML Serverless API over HTTP, the way clients see it.
+
+Run it right after a deployment: the first request to each route then hits a cold function,
+so the timings show cold start latency, followed by warm requests.
+
+It checks status codes, content types, binary responses (PNG through API Gateway), the
+security headers, gzip and ETag handling of the editor page, error responses, and that a
+diagram cannot read the function's environment (%getenv).
+
+Usage: scripts/api-check.py BASE_URL
+  BASE_URL is the stage URL, for example https://abc123.execute-api.eu-north-1.amazonaws.com/plantuml
+  (the ApiUrl output of the stack), or http://localhost:8787/plantuml for the local API server.
+With GITHUB_STEP_SUMMARY set, it also writes the results there as Markdown.
+Needs Python 3 only.
+"""
+import base64
+import gzip
+import json
+import os
+import statistics
+import sys
+import time
+import urllib.error
+import urllib.request
+import xml.dom.minidom
+import zlib
+
+PLANTUML_ALPHABET = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz-_"
+BASE64_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+
+SEQUENCE = "@startuml\nBob -> Alice : hello\n@enduml"
+CLASSES = "@startuml\nclass Foo\nclass Bar\nFoo --> Bar\n@enduml"
+C4 = ('@startuml\n!include <C4/C4_Container>\nPerson(u, "User")\nSystem(s, "Sys")\n'
+      'Rel(u, s, "uses")\n@enduml')
+SYNTAX_ERROR = "@startuml\nBob -> Alice : hello\nthis is not plantuml\n@enduml"
+# Over the 512 KiB decoded limit, but only about a kilobyte in the URL
+TOO_LARGE = "@startuml\n' " + "a" * 600_000 + "\n@enduml"
+GETENV = '@startuml\nBob -> Alice : [%getenv("PATH")]\n@enduml'
+
+
+def encode(source):
+    """PlantUML text encoding: raw deflate, then base64 with PlantUML's alphabet."""
+    compressor = zlib.compressobj(9, zlib.DEFLATED, -15)
+    data = compressor.compress(source.encode()) + compressor.flush()
+    b64 = base64.b64encode(data).decode().rstrip("=")
+    return b64.translate(str.maketrans(BASE64_ALPHABET, PLANTUML_ALPHABET))
+
+
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):
+        return None
+
+
+OPENER = urllib.request.build_opener(NoRedirect)
+
+
+def get(url, headers=None):
+    """Returns (status, headers with lower-case names, body bytes, seconds)."""
+    request = urllib.request.Request(url, headers={"User-Agent": "plantuml-serverless-api-check", **(headers or {})})
+    started = time.time()
+    try:
+        with OPENER.open(request, timeout=60) as response:
+            status, raw_headers, body = response.status, response.headers, response.read()
+    except urllib.error.HTTPError as error:
+        status, raw_headers, body = error.code, error.headers, error.read()
+    seconds = time.time() - started
+    return status, {name.lower(): value for name, value in raw_headers.items()}, body, seconds
+
+
+class Checker:
+    def __init__(self, base):
+        self.base = base.rstrip("/")
+        self.results = []  # (name, ok, detail, seconds)
+
+    def check(self, name, path, want_status, checks=(), headers=None):
+        status, response_headers, body, seconds = get(self.base + path, headers)
+        problems = []
+        if status != want_status:
+            problems.append("status %s, wanted %s" % (status, want_status))
+        for check in checks:
+            try:
+                problem = check(response_headers, body)
+            except Exception as error:  # a check that cannot even parse the response
+                problem = "%s: %s" % (type(error).__name__, error)
+            if problem:
+                problems.append(problem)
+        self.results.append((name, not problems, "; ".join(problems), seconds))
+        print("%s %-34s %6.0f ms  %s" % ("OK  " if not problems else "FAIL", name, seconds * 1000, "; ".join(problems)),
+              flush=True)
+        return status, response_headers, body
+
+    def ok(self):
+        return all(ok for _, ok, _, _ in self.results)
+
+
+def header(name, contains):
+    return lambda h, b: None if contains in h.get(name, "") else "%s is %r, wanted it to contain %r" % (
+        name, h.get(name), contains)
+
+
+def content_type(value):
+    return header("content-type", value)
+
+
+def png(h, b):
+    return None if b.startswith(b"\x89PNG\r\n\x1a\n") else "body is not a PNG (binary media type broken?)"
+
+
+def svg(h, b):
+    document = xml.dom.minidom.parseString(b)
+    return None if document.documentElement.tagName == "svg" else "body is not an SVG document"
+
+
+def json_body(*keys):
+    def check(h, b):
+        data = json.loads(b)
+        missing = [key for key in keys if key not in data]
+        return "JSON without %s" % ", ".join(missing) if missing else None
+    return check
+
+
+def no_environment(h, b):
+    text = b.decode("utf-8", "replace")
+    if "/usr" in text or "/bin" in text:
+        return "%getenv returned the environment"
+    return None if "[]" in text else "expected an empty value between the brackets"
+
+
+def gzipped_page(h, b):
+    if h.get("content-encoding") != "gzip":
+        return "Content-Encoding is %r, wanted gzip" % h.get("content-encoding")
+    return None if b"<!doctype html>" in gzip.decompress(b).lower() else "gzipped body is not the editor page"
+
+
+def has_etag(h, b):
+    return None if h.get("etag") else "no ETag"
+
+
+NOSNIFF = header("x-content-type-options", "nosniff")
+EDITOR_CSP = header("content-security-policy", "script-src 'sha256-")
+NO_FRAMES = header("x-frame-options", "DENY")
+CORS = header("access-control-allow-origin", "*")
+SVG_CSP = header("content-security-policy", "default-src 'none'")
+HTML = content_type("text/html")
+
+
+def run(base):
+    checker = Checker(base)
+    seq, classes = encode(SEQUENCE), encode(CLASSES)
+
+    print("First request per route (cold right after a deployment):")
+    checker.check("GET / without trailing slash", "", 301, [header("location", "/plantuml/")])
+    _, page_headers, _ = checker.check("GET / (editor page, gzip)", "/", 200,
+                                       [HTML, EDITOR_CSP, NO_FRAMES, NOSNIFF, gzipped_page, header("etag", "ui-")],
+                                       {"Accept-Encoding": "gzip"})
+    checker.check("GET /uml/{diagram}", "/uml/" + seq, 200, [HTML, EDITOR_CSP, NO_FRAMES])
+    _, svg_headers, _ = checker.check("GET /svg/{diagram}", "/svg/" + seq, 200,
+                                      [content_type("image/svg+xml"), svg, SVG_CSP, NOSNIFF, CORS, has_etag])
+    checker.check("GET /png/{diagram}", "/png/" + classes, 200, [content_type("image/png"), png, NOSNIFF])
+    checker.check("GET /img/{diagram}", "/img/" + classes, 200, [content_type("image/png"), png])
+    checker.check("GET /txt/{diagram}", "/txt/" + seq, 200, [content_type("text/plain")])
+    checker.check("GET /map/{diagram}", "/map/" + seq, 200, [content_type("text/plain")])
+    checker.check("GET /check/{diagram}", "/check/" + seq, 200,
+                  [content_type("application/json"), json_body("isError", "diagramType")])
+
+    print("Behaviour:")
+    checker.check("C4 from the standard library", "/svg/" + encode(C4), 200, [svg])
+    checker.check("syntax error gives 422", "/svg/" + encode(SYNTAX_ERROR), 422, [svg])
+    checker.check("syntax error in /check", "/check/" + encode(SYNTAX_ERROR), 422,
+                  [json_body("isError", "errorLocation", "errors")])
+    checker.check("input over the size limit gives 400", "/svg/" + encode(TOO_LARGE), 400, [content_type("application/json")])
+    checker.check("%getenv cannot read the environment", "/txt/" + encode(GETENV), 200, [no_environment])
+    if page_headers.get("etag"):
+        checker.check("editor page 304 on matching ETag", "/", 304, headers={"If-None-Match": page_headers["etag"]})
+    if svg_headers.get("etag"):
+        checker.check("diagram 304 on matching ETag", "/svg/" + seq, 304, headers={"If-None-Match": svg_headers["etag"]})
+
+    print("Warm requests:")
+    warm = []
+    for i in range(10):
+        status, _, _, seconds = get("%s/svg/%s" % (checker.base, encode(SEQUENCE + "\n' %d %f" % (i, time.time()))))
+        if status == 200:
+            warm.append(seconds)
+    if warm:
+        print("svg, 10 new diagrams: median %.0f ms, max %.0f ms" % (statistics.median(warm) * 1000, max(warm) * 1000))
+    return checker, warm
+
+
+def write_summary(checker, warm):
+    path = os.environ.get("GITHUB_STEP_SUMMARY")
+    if not path:
+        return
+    lines = ["## API check", "", "| Check | Result | Time |", "|---|---|---|"]
+    for name, ok, detail, seconds in checker.results:
+        lines.append("| %s | %s | %.0f ms |" % (name, "OK" if ok else "FAIL: " + detail, seconds * 1000))
+    if warm:
+        lines += ["", "Warm `/svg` requests (10 new diagrams): median %.0f ms, max %.0f ms."
+                  % (statistics.median(warm) * 1000, max(warm) * 1000)]
+    with open(path, "a", encoding="utf-8") as summary:
+        summary.write("\n".join(lines) + "\n")
+
+
+def main():
+    if len(sys.argv) != 2:
+        print(__doc__)
+        return 2
+    checker, warm = run(sys.argv[1])
+    write_summary(checker, warm)
+    failed = sum(1 for _, ok, _, _ in checker.results if not ok)
+    print("%d of %d checks passed" % (len(checker.results) - failed, len(checker.results)))
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

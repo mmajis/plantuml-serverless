@@ -2,7 +2,7 @@ package com.nitor.plantuml.lambda.exception;
 
 public class BadRequestException extends StatusCodeException {
 
-  private final static String STATUS_CODE = "400";
+  private static final int STATUS_CODE = 400;
 
   public BadRequestException() {
     super();
@@ -16,7 +16,8 @@ public class BadRequestException extends StatusCodeException {
     super(message, cause);
   }
 
-  public String getStatusCode() {
+  @Override
+  public int getStatusCode() {
     return STATUS_CODE;
   }
 }

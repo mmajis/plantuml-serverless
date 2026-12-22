@@ -1,5 +1,4 @@
 .idea
-.serverless
 *.iml
 
 ## File-based project format:
@@ -29,8 +28,6 @@ bin
 #UI
 ui/dist
 
-#dot
-dot/build
 
 .classpath
 .project
@@ -40,3 +37,9 @@ dot/build
 .sts4-cache/
 
 .aws-sam/
+
+# Python
+__pycache__/
+ui/node
+ui/test-results
+ui/playwright-report

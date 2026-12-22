@@ -1,0 +1,206 @@
+name: Deploy
+
+# Deploys the stack to a GitHub environment (for example dev or production) with short-lived AWS
+# credentials from GitHub's OpenID Connect provider: no AWS keys are stored anywhere.
+#
+# One-time setup per environment (README.md, "Deploy from GitHub Actions"):
+#   1. Create a stack from deploy/github-deploy-role.yml in the AWS account.
+#   2. Create the GitHub environment and set its variables from that stack's outputs:
+#      AWS_REGION, AWS_DEPLOY_ROLE_ARN, AWS_CFN_EXECUTION_ROLE_ARN, IMAGE_REPOSITORY_URI, STACK_NAME,
+#      and optionally SAM_PARAMETER_OVERRIDES (for example "MemorySize=2048 ThrottlingRateLimit=20").
+#   3. Add protection rules to the environment, such as required reviewers and the branches allowed
+#      to deploy. The AWS role trusts only jobs that run in that environment.
+#
+# The job builds and tests, builds the image with SAM, runs the smoke test and the vulnerability gate
+# on that exact image, deploys it, then checks the live API (cold and warm timings) and runs the
+# browser tests against it.
+
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: GitHub environment to deploy to
+        type: environment
+        required: true
+
+permissions: {}
+
+concurrency:
+  group: deploy-${{ inputs.environment }}
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  # Bump by hand, like the tool versions in ci.yml.
+  SAM_CLI_VERSION: "1.175.0"
+  TRIVY_VERSION: "0.77.0"
+  TRIVY_SHA256: "c9504e6ff8184b91e8e7266c84ad8538f76347f1e5488e07cb083855883cd9a6" # trivy_0.77.0_Linux-64bit.tar.gz
+  SAM_CLI_TELEMETRY: "0"
+
+jobs:
+  deploy:
+    name: Deploy to ${{ inputs.environment }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    environment:
+      name: ${{ inputs.environment }}
+      url: ${{ steps.stack.outputs.url }}
+    permissions:
+      contents: read
+      id-token: write # request the OIDC token that the AWS role trusts
+    env:
+      AWS_REGION: ${{ vars.AWS_REGION }}
+      AWS_DEPLOY_ROLE_ARN: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+      AWS_CFN_EXECUTION_ROLE_ARN: ${{ vars.AWS_CFN_EXECUTION_ROLE_ARN }}
+      IMAGE_REPOSITORY_URI: ${{ vars.IMAGE_REPOSITORY_URI }}
+      STACK_NAME: ${{ vars.STACK_NAME }}
+      SAM_PARAMETER_OVERRIDES: ${{ vars.SAM_PARAMETER_OVERRIDES }}
+      TARGET_ENVIRONMENT: ${{ inputs.environment }}
+    steps:
+      - name: Check the environment's settings
+        run: |
+          missing=""
+          for name in AWS_REGION AWS_DEPLOY_ROLE_ARN AWS_CFN_EXECUTION_ROLE_ARN IMAGE_REPOSITORY_URI STACK_NAME; do
+            [ -n "${!name}" ] || missing="${missing} ${name}"
+          done
+          if [ -n "${missing}" ]; then
+            echo "::error::GitHub environment '${TARGET_ENVIRONMENT}' lacks the variables:${missing}"
+            exit 1
+          fi
+          # Production deploys only from master, also if the environment's branch rule is missing.
+          if [ "${TARGET_ENVIRONMENT}" = "production" ] && [ "${GITHUB_REF}" != "refs/heads/master" ]; then
+            echo "::error::production deploys only from master, not ${GITHUB_REF}"
+            exit 1
+          fi
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: corretto
+          java-version: "25"
+          cache: maven
+
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.m2/wrapper
+          key: maven-wrapper-${{ hashFiles('.mvn/wrapper/maven-wrapper.properties') }}
+
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.npm
+          key: npm-${{ runner.os }}-${{ hashFiles('ui/package-lock.json') }}
+          restore-keys: npm-${{ runner.os }}-
+
+      # Unit, contract, security and UI unit tests. The browser tests run against the deployment below.
+      - name: Build and test
+        run: |
+          ./mvnw -B --no-transfer-progress package
+          echo "${GITHUB_WORKSPACE}/ui/node" >> "${GITHUB_PATH}"
+
+      - name: Install SAM CLI
+        run: pipx install "aws-sam-cli==${SAM_CLI_VERSION}"
+
+      # SAM builds the image once; all functions use it.
+      - name: Build image
+        id: image
+        run: |
+          sam build --config-env ci
+          images=$(grep -h 'ImageUri:' .aws-sam/build/template.yaml | awk '{print $2}' | sort -u)
+          if [ "$(echo "${images}" | wc -l)" -ne 1 ]; then
+            echo "::error::expected one image for all functions, got: ${images}"
+            exit 1
+          fi
+          echo "image=${images}" >> "${GITHUB_OUTPUT}"
+
+      - name: Smoke test
+        env:
+          IMAGE: ${{ steps.image.outputs.image }}
+        run: python3 scripts/smoke-test.py "${IMAGE}"
+
+      - name: Install Trivy
+        run: |
+          curl -fsSL -o "${RUNNER_TEMP}/trivy.tar.gz" \
+            "https://github.com/aquasecurity/trivy/releases/download/v${TRIVY_VERSION}/trivy_${TRIVY_VERSION}_Linux-64bit.tar.gz"
+          echo "${TRIVY_SHA256}  ${RUNNER_TEMP}/trivy.tar.gz" | sha256sum --check --strict
+          mkdir -p "${RUNNER_TEMP}/trivy"
+          tar -xzf "${RUNNER_TEMP}/trivy.tar.gz" -C "${RUNNER_TEMP}/trivy" trivy
+          echo "${RUNNER_TEMP}/trivy" >> "${GITHUB_PATH}"
+
+      # Same gate as CI, on the exact image that gets deployed (the image build applies the latest
+      # Amazon Linux updates, so it is never quite the image CI scanned).
+      - name: Vulnerability gate
+        env:
+          IMAGE: ${{ steps.image.outputs.image }}
+        run: |
+          trivy image --scanners vuln --ignorefile .trivyignore.yaml --show-suppressed --format table "${IMAGE}"
+          trivy image --scanners vuln --ignorefile .trivyignore.yaml --ignore-unfixed \
+            --skip-db-update --skip-java-db-update --exit-code 1 --format table "${IMAGE}"
+
+      - uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          role-session-name: github-deploy-${{ github.run_id }}
+          aws-region: ${{ vars.AWS_REGION }}
+
+      - name: Deploy
+        run: |
+          overrides=()
+          if [ -n "${SAM_PARAMETER_OVERRIDES}" ]; then
+            read -r -a overrides <<< "${SAM_PARAMETER_OVERRIDES}"
+            overrides=(--parameter-overrides "${overrides[@]}")
+          fi
+          sam deploy --config-env ci \
+            --stack-name "${STACK_NAME}" \
+            --image-repository "${IMAGE_REPOSITORY_URI}" \
+            --role-arn "${AWS_CFN_EXECUTION_ROLE_ARN}" \
+            "${overrides[@]}"
+
+      - name: Read the API URL
+        id: stack
+        run: |
+          url=$(aws cloudformation describe-stacks --stack-name "${STACK_NAME}" \
+            --query "Stacks[0].Outputs[?OutputKey=='ApiUrl'].OutputValue" --output text)
+          echo "url=${url}/" >> "${GITHUB_OUTPUT}"
+          echo "Deployed to ${url}/" >> "${GITHUB_STEP_SUMMARY}"
+
+      # Right after a deployment, the first request to each route starts a new function instance,
+      # so the timings in the job summary show cold starts, then warm requests.
+      - name: Check the live API
+        env:
+          API_URL: ${{ steps.stack.outputs.url }}
+        run: python3 scripts/api-check.py "${API_URL}"
+
+      - name: Read Playwright version
+        id: playwright
+        working-directory: ui
+        run: echo "version=$(node -p "require('./package-lock.json').packages['node_modules/@playwright/test'].version")" >> "${GITHUB_OUTPUT}"
+
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ steps.playwright.outputs.version }}
+
+      - name: Browser tests against the deployment
+        working-directory: ui
+        env:
+          E2E_BASE_URL: ${{ steps.stack.outputs.url }}
+        run: |
+          npx playwright install --with-deps chromium
+          npx playwright test
+
+      - name: Upload Playwright report
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: playwright-report-${{ inputs.environment }}
+          path: |
+            ui/playwright-report/
+            ui/test-results/
+          if-no-files-found: ignore
+          retention-days: 7

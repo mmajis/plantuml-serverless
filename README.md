@@ -1,12 +1,16 @@
 # Render PlantUML diagrams with AWS Lambda
 
+[![CI](https://github.com/mmajis/plantuml-serverless/actions/workflows/ci.yml/badge.svg)](https://github.com/mmajis/plantuml-serverless/actions/workflows/ci.yml)
+[![CodeQL](https://github.com/mmajis/plantuml-serverless/actions/workflows/codeql.yml/badge.svg)](https://github.com/mmajis/plantuml-serverless/actions/workflows/codeql.yml)
+
 A serverless UI + API to render [PlantUML](http://plantuml.com) diagrams.
 
 > [!WARNING]
-> **This project is unmaintained.** It is built on an old version of PlantUML that has known
-> security vulnerabilities, such as server-side request forgery (SSRF) and reading files from the server it runs on.
-> Don't expose a deployment of it to untrusted users or render untrusted diagram sources with it. If you use it
-> anyway, upgrade PlantUML to the latest release first.
+> **Releases up to v0.3.1 are unmaintained and insecure.** They are built on an old version of PlantUML with
+> known vulnerabilities, such as server-side request forgery (SSRF) and reading files and environment variables
+> (including AWS credentials) from the server they run on. Don't deploy them.
+> The current code (version 1.0.0, not tagged yet) fixes this: latest PlantUML in its sandbox security profile,
+> current dependencies, Java 25 and AWS SAM. See [CHANGELOG.md](CHANGELOG.md) for what changed.
 
 ## Drop in replacement for official PlantUML server
 
@@ -22,24 +26,174 @@ For example, to have Visual Studio Code PlantUML plugin render using your own se
     "plantuml.server": "https://your-endpoint-here"
 ```
 
+## Security
+
+- PlantUML runs in its `SANDBOX` security profile. Diagrams can't read environment variables
+  (`%getenv`), local files or URLs (`!include`, `%load_json`, `<img>` and similar). The standard library
+  (`!include <C4/...>`, themes) still works. The handlers refuse to start if the profile is not active.
+- Encoded diagrams are limited to 16 KiB in the URL and 512 KiB decoded. Longer input gets `400`.
+- Responses carry `X-Content-Type-Options: nosniff`. SVG responses carry a Content Security Policy that
+  blocks scripts. The editor page allows only its own script and style (by hash), can't be framed and
+  never contains data from the request: shared `/uml/` links are decoded in the browser.
+- API Gateway throttles the whole stage (parameters `ThrottlingRateLimit` and `ThrottlingBurstLimit`).
+- To report a vulnerability, see [SECURITY.md](SECURITY.md).
+
+## Editor
+
+The deployment serves an editor at its root URL (`https://<api>/plantuml/`): live preview as SVG, PNG or ASCII art,
+syntax errors marked on their line, examples, Vim and Emacs keybindings, light and dark themes, copy and download.
+The diagram is kept in the URL and in the browser's local storage. "Link to this diagram" gives a
+`/plantuml/uml/<encoded>` link that opens the diagram read-only.
+
+The page loads nothing from other origins. It is one HTML file built from `ui/` (TypeScript, Vite, CodeMirror 6), with a
+Content-Security-Policy that allows only its own script and style, by hash.
+
 ## Build
 
-- `npm ci`
-- `mvn clean package`
+Requires JDK 25 and Docker. Maven comes with the wrapper, and it downloads the pinned Node.js (26 LTS) and npm for the
+UI build into `ui/node`.
+
+```bash
+./mvnw clean package
+```
+
+```bash
+docker build -f lambdacontainer/Dockerfile -t plantuml-serverless:local .
+```
+
+## Test
+
+`./mvnw verify` runs the Java unit, API contract and security tests (`src/test/java/com/nitor/plantuml/contract/`) and the
+UI unit tests (Vitest, `ui/test/`).
+
+The browser tests (Playwright, `ui/e2e/`) run the editor against the real handlers. They need a Chromium for Playwright:
+
+```bash
+cd ui && npx playwright install chromium
+```
+
+```bash
+./mvnw verify -Pe2e
+```
+
+`scripts/smoke-test.py` starts the built image once per handler with the Lambda Runtime Interface Emulator and
+checks each route, including that `%getenv` can't read a secret and that logs come out as JSON:
+
+```bash
+scripts/smoke-test.py plantuml-serverless:local
+```
+
+### Continuous integration
+
+[`.github/workflows/ci.yml`](.github/workflows/ci.yml) runs on every push and pull request, and every Monday on `master`:
+
+- `cfn-lint` on the CloudFormation templates, `npm audit` and `npm audit signatures` for the UI dependencies
+- `./mvnw verify -Pe2e`: every test above, including the browser tests, then `scripts/api-check.py` against the local API server
+- a Docker build of the image, the smoke test against it, and a [Trivy](https://trivy.dev) scan of its OS packages and
+  jars. The scan fails on any vulnerability that has a fix, at any severity. Vulnerabilities without a fix are
+  listed in the job log. Accepted exceptions live in [`.trivyignore.yaml`](.trivyignore.yaml), each with a
+  justification and an expiry date; an expired exception fails the build again.
+
+On `master`, the scan results also go to the repository's Security tab. [CodeQL](.github/workflows/codeql.yml)
+analyzes the Java code, the TypeScript editor and the workflow files. [Dependabot](.github/dependabot.yml) proposes
+weekly updates for Maven, npm, the base image digest and GitHub Actions.
+
+To run the scan locally against an image you built:
+
+```bash
+trivy image --scanners vuln --ignorefile .trivyignore.yaml --ignore-unfixed --exit-code 1 plantuml-serverless:local
+```
+
+## UI development
+
+Start the handlers on a local API server (http://localhost:8080/plantuml/):
+
+```bash
+./mvnw test-compile exec:java@local-api
+```
+
+In another terminal, start Vite with hot reload on http://localhost:5173/. It forwards API calls to the local server:
+
+```bash
+cd ui && npm ci && npm run dev
+```
+
+Use Node.js 26 (`.nvmrc`) or the copy Maven installed: `export PATH="$PWD/ui/node:$PATH"`.
+`./mvnw package -Dskip.npm -Dskip.installnodenpm` skips the UI build when only Java changed (the page from the
+last build in `ui/dist` is used).
 
 ## Deploy
 
-You can deploy with Serverless framework or AWS SAM.
+Deploy with [AWS SAM](https://docs.aws.amazon.com/serverless-application-model/). `samconfig.toml` holds the
+defaults: stack name `plantuml-sam`, and SAM creates the S3 bucket and the ECR repository for the image.
 
-This used to be available on the AWS Serverless Application Repository, but currently that's not possible because it
-doesn't appear to support lambda functions packaged as container images.
+```bash
+./mvnw clean package
+```
 
-### Serverless framework:
+```bash
+sam build
+```
 
-- Run `sls deploy`.
+```bash
+sam deploy --guided
+```
 
-This deploys the default `dev` stage. To deploy the `prod` stage, run `sls deploy --stage prod`. The service URL is shown in the deploy output.
+After the first `--guided` run, `sam deploy` is enough. The API URL is in the stack output `ApiUrl`.
 
-### AWS SAM
+Template parameters:
 
-- Run `sam-deploy.sh`
+| Parameter | Default | Purpose |
+|---|---|---|
+| `MemorySize` | 2048 | Memory per function in MB. CPU scales with it, and rendering is CPU bound: cold starts take about 6 s at 512 MB and 1.2 s at 2048 MB, at about the same cost per request |
+| `ThrottlingRateLimit` | 50 | Requests per second for the whole API stage |
+| `ThrottlingBurstLimit` | 100 | Burst above the rate limit |
+| `ReservedConcurrency` | 0 (unset) | Reserved and maximum concurrency for each of the 8 functions |
+| `LogRetentionInDays` | 30 | Retention of the function log groups |
+| `LogLevel` | INFO | Application log level. Logs are JSON. |
+
+Turn on ECR image scanning for the repository SAM creates (or account-wide enhanced scanning) to get
+notified about vulnerabilities found after deployment.
+
+### Deploy from GitHub Actions
+
+[`.github/workflows/deploy.yml`](.github/workflows/deploy.yml) deploys to a GitHub environment with
+short-lived AWS credentials from GitHub's OpenID Connect provider, so no AWS keys are stored in GitHub. Before
+it deploys, it runs the tests, the smoke test and the vulnerability gate on the exact image it pushes. After
+deploying, it checks the live API and runs the browser tests against it. One-time setup per environment:
+
+1. In the AWS account, create a stack from [`deploy/github-deploy-role.yml`](deploy/github-deploy-role.yml).
+   It creates the ECR repository, a role for CloudFormation limited to the service stack's own resources, and
+   the role the workflow assumes, which only jobs in the given GitHub environment of this repository can use.
+   The first stack in an account also creates the GitHub OIDC provider; pass its ARN (`OIDCProviderArn` output)
+   to the next one.
+
+   ```bash
+   aws cloudformation deploy --stack-name plantuml-dev-github --template-file deploy/github-deploy-role.yml \
+     --capabilities CAPABILITY_IAM --parameter-overrides GitHubEnvironment=dev ServiceStackName=plantuml-dev
+   ```
+
+2. In the repository settings, create the GitHub environment (`dev` here) and set its variables from the stack
+   outputs: `AWS_REGION`, `AWS_DEPLOY_ROLE_ARN`, `AWS_CFN_EXECUTION_ROLE_ARN`, `IMAGE_REPOSITORY_URI` and
+   `STACK_NAME`. Optionally set `SAM_PARAMETER_OVERRIDES`, for example `MemorySize=2048 ThrottlingRateLimit=20`.
+3. Add protection rules to the environment: required reviewers, and the branches allowed to deploy. The
+   workflow also refuses to deploy `production` from any branch but `master`.
+4. Run the **Deploy** workflow from the Actions tab and pick the environment.
+
+### Check a deployment
+
+`scripts/api-check.py` checks a deployed API over HTTP: every route, binary PNG responses, security headers,
+gzip and ETags, error responses, and that `%getenv` cannot read the function's environment. Run right after a
+deployment, its first requests show cold start times:
+
+```bash
+scripts/api-check.py https://abc123.execute-api.eu-north-1.amazonaws.com/plantuml
+```
+
+The browser tests run against a deployment too:
+
+```bash
+cd ui && E2E_BASE_URL=https://abc123.execute-api.eu-north-1.amazonaws.com/plantuml/ npx playwright test
+```
+
+The project used to be listed in the AWS Serverless Application Repository. It may come back there later.

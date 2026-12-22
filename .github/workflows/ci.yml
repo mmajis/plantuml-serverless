@@ -1,0 +1,220 @@
+name: CI
+
+# Builds and tests everything, builds the container image, runs the smoke test against it and
+# scans it for known vulnerabilities. Runs on every push and pull request, and once a week on
+# master so that newly published vulnerabilities and base image fixes are picked up.
+
+on:
+  push:
+    branches-ignore:
+      - "dependabot/**" # Dependabot branches are tested through their pull requests
+  pull_request:
+  schedule:
+    - cron: "17 5 * * 1" # Mondays 05:17 UTC
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  # Tools that Dependabot cannot update. Bump them by hand (see docs/MODERNIZATION_PLAN.md, Phase 5).
+  CFN_LINT_VERSION: "1.64.0"
+  TRIVY_VERSION: "0.77.0"
+  TRIVY_SHA256: "c9504e6ff8184b91e8e7266c84ad8538f76347f1e5488e07cb083855883cd9a6" # trivy_0.77.0_Linux-64bit.tar.gz
+  IMAGE: plantuml-serverless:ci
+
+jobs:
+  verify:
+    name: Build and test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Lint CloudFormation templates
+        run: pipx run --spec "cfn-lint==${CFN_LINT_VERSION}" cfn-lint template.yml deploy/github-deploy-role.yml
+
+      # Same JDK family as the Lambda base image (Amazon Corretto 25)
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: corretto
+          java-version: "25"
+          cache: maven
+
+      # The Maven distribution that ./mvnw downloads (setup-java caches only ~/.m2/repository)
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.m2/wrapper
+          key: maven-wrapper-${{ hashFiles('.mvn/wrapper/maven-wrapper.properties') }}
+
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.npm
+          key: npm-${{ runner.os }}-${{ hashFiles('ui/package-lock.json') }}
+          restore-keys: npm-${{ runner.os }}-
+
+      # Installs the pinned Node.js and npm into ui/node and runs npm ci
+      - name: Install Node.js and UI dependencies
+        run: |
+          ./mvnw -B --no-transfer-progress initialize
+          echo "${GITHUB_WORKSPACE}/ui/node" >> "${GITHUB_PATH}"
+
+      - name: npm audit
+        working-directory: ui
+        run: |
+          npm audit --audit-level=low
+          npm audit signatures
+
+      - name: Read Playwright version
+        id: playwright
+        working-directory: ui
+        run: echo "version=$(node -p "require('./package-lock.json').packages['node_modules/@playwright/test'].version")" >> "${GITHUB_OUTPUT}"
+
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ steps.playwright.outputs.version }}
+
+      - name: Install Chromium for Playwright
+        working-directory: ui
+        run: npx playwright install --with-deps chromium
+
+      # Java unit, contract and security tests, UI build with CSP hashes, Vitest and Playwright
+      - name: Build and test
+        run: ./mvnw -B --no-transfer-progress verify -Pe2e
+
+      # The same check the deploy workflow runs against the live API, here against the local API server
+      - name: API check
+        run: |
+          java -cp "target/classes:target/test-classes:target/dependency/*" com.nitor.plantuml.contract.LocalApiServer 8788 &
+          for _ in $(seq 30); do curl -fs -o /dev/null http://localhost:8788/plantuml/ && break; sleep 1; done
+          python3 scripts/api-check.py http://localhost:8788/plantuml
+
+      - name: Upload test reports
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: test-reports
+          path: |
+            target/surefire-reports/
+            ui/playwright-report/
+            ui/test-results/
+          if-no-files-found: ignore
+          retention-days: 7
+
+      - name: Upload build output
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: build-output
+          path: |
+            target/classes/
+            target/dependency/
+          if-no-files-found: error
+          retention-days: 1
+
+  image:
+    name: Container image
+    needs: verify
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: build-output
+          path: target
+
+      - name: Build image
+        run: docker build --pull -f lambdacontainer/Dockerfile -t "${IMAGE}" .
+
+      # Every handler through the Lambda Runtime Interface Emulator, including the %getenv canary
+      - name: Smoke test
+        run: python3 scripts/smoke-test.py "${IMAGE}"
+
+      - name: Install Trivy
+        run: |
+          curl -fsSL -o "${RUNNER_TEMP}/trivy.tar.gz" \
+            "https://github.com/aquasecurity/trivy/releases/download/v${TRIVY_VERSION}/trivy_${TRIVY_VERSION}_Linux-64bit.tar.gz"
+          echo "${TRIVY_SHA256}  ${RUNNER_TEMP}/trivy.tar.gz" | sha256sum --check --strict
+          mkdir -p "${RUNNER_TEMP}/trivy"
+          tar -xzf "${RUNNER_TEMP}/trivy.tar.gz" -C "${RUNNER_TEMP}/trivy" trivy
+          echo "${RUNNER_TEMP}/trivy" >> "${GITHUB_PATH}"
+
+      - name: Date for the vulnerability database cache
+        id: date
+        run: echo "date=$(date -u +%Y-%m-%d)" >> "${GITHUB_OUTPUT}"
+
+      # One download of the vulnerability databases a day, shared by all runs
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cache/trivy/db
+            ~/.cache/trivy/java-db
+          key: trivy-db-${{ steps.date.outputs.date }}
+          restore-keys: trivy-db-
+
+      # Everything Trivy knows about, fixable or not, minus the documented exceptions
+      - name: Vulnerability report
+        run: |
+          trivy image --scanners vuln --ignorefile .trivyignore.yaml --show-suppressed --format json --output trivy.json "${IMAGE}"
+          trivy convert --format table --scanners vuln --show-suppressed trivy.json
+          trivy convert --format sarif --output trivy.sarif trivy.json
+
+      # Fails on any vulnerability that has a fix, at any severity. Vulnerabilities without a fix
+      # show up in the report above and need a justified entry in .trivyignore.yaml before a release.
+      - name: Vulnerability gate
+        run: |
+          trivy image --scanners vuln --ignorefile .trivyignore.yaml --ignore-unfixed \
+            --skip-db-update --skip-java-db-update --exit-code 1 --format table "${IMAGE}"
+
+      - name: Upload vulnerability report
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: trivy-report
+          path: |
+            trivy.json
+            trivy.sarif
+          if-no-files-found: ignore
+          retention-days: 30
+
+  # Publishes the image scan to the repository's Security tab. Only for master, where the
+  # results describe what gets released; pull requests get the pass or fail from the gate above.
+  security-report:
+    name: Publish vulnerability report
+    needs: image
+    if: ${{ !cancelled() && github.ref == 'refs/heads/master' && github.event_name != 'pull_request' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      security-events: write # upload results to code scanning
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: trivy-report
+
+      - uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          sarif_file: trivy.sarif
+          category: trivy-image
