@@ -31,6 +31,9 @@ FUNCTIONS = 8
 RUNTIME = "java25"
 FONTCONFIG_PATH = "/opt/fontconfig"
 
+# Architectures in template.yml: x86_64
+PLATFORM = "linux/amd64"
+
 # Lambda's limit for a function's code and layers together, unzipped
 MAX_UNZIPPED_BYTES = 250 * 1024 * 1024
 
@@ -106,10 +109,20 @@ def sar_template(template, version):
 
 def docker_build(image, base_image, target, *arguments):
     subprocess.run(["docker", "build", "--file", str(ROOT / "sar" / "Dockerfile"), "--target", target,
+                    "--platform", PLATFORM,
                     "--build-arg", "IMAGE=" + image,
                     "--build-arg", "BASE_IMAGE=" + base_image,
                     "--build-arg", "FONTCONFIG_PATH=" + FONTCONFIG_PATH,
                     *arguments, str(ROOT / "sar")], check=True)
+
+
+def check_platform(image):
+    """On an ARM computer, Docker builds ARM images by default. Their libraries would not load in the functions."""
+    platform = subprocess.check_output(
+        ["docker", "image", "inspect", "--format", "{{.Os}}/{{.Architecture}}", image], text=True).strip()
+    if platform != PLATFORM:
+        sys.exit("%s is for %s, but the functions run on %s. Build it with docker build --platform %s" % (
+            image, platform, PLATFORM, PLATFORM))
 
 
 def main():
@@ -120,6 +133,7 @@ def main():
     if not re.fullmatch(r"\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?", options.version):
         parser.error("not a semantic version: " + options.version)
 
+    check_platform(options.image)
     template = sar_template((ROOT / "template.yml").read_text(), options.version)
     base_image = re.search(r"^FROM (\S+)", (ROOT / "lambdacontainer" / "Dockerfile").read_text(), re.MULTILINE)[1]
 

@@ -298,7 +298,8 @@ aws cloudformation deploy --region us-east-1 --stack-name plantuml-sar-bucket --
 ```
 
 For each version, first push its tag (such as `v1.0.0`), because the listing links to the source code there. Check out the
-tag, [build the image](#build) and package it:
+tag, [build the image](#build) and package it. On an ARM computer, such as a Mac with Apple silicon, build the image with
+`docker build --platform linux/amd64`, because the functions run on x86_64.
 
 ```bash
 scripts/build-sar.py --version 1.0.0
