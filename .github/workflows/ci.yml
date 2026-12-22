@@ -46,7 +46,7 @@ jobs:
           persist-credentials: false
 
       - name: Lint CloudFormation templates
-        run: pipx run --spec "cfn-lint==${CFN_LINT_VERSION}" cfn-lint template.yml deploy/github-deploy-role.yml
+        run: pipx run --spec "cfn-lint==${CFN_LINT_VERSION}" cfn-lint template.yml deploy/*.yml
 
       # Same JDK family as the Lambda base image (Amazon Corretto 25)
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
@@ -202,6 +202,13 @@ jobs:
         run: |
           trivy image --scanners vuln --ignorefile .trivyignore.yaml --ignore-unfixed \
             --skip-db-update --skip-java-db-update --exit-code 1 --format table "${IMAGE}"
+
+      # The Serverless Application Repository package has the code, libraries and fonts of the image scanned above
+      - name: Build and test the SAR package
+        run: |
+          scripts/build-sar.py "${IMAGE}"
+          pipx run --spec "cfn-lint==${CFN_LINT_VERSION}" cfn-lint target/sar/template.yaml
+          python3 scripts/smoke-test.py plantuml-serverless-sar:local
 
       - name: Upload vulnerability report
         if: ${{ !cancelled() }}

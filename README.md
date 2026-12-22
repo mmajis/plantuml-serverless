@@ -134,6 +134,8 @@ scripts/smoke-test.py plantuml-serverless:local
   jars. The scan fails on any vulnerability that has a fix, at any severity. Vulnerabilities without a fix are
   listed in the job log. Accepted exceptions live in [`.trivyignore.yaml`](.trivyignore.yaml), each with a
   justification and an expiry date; an expired exception fails the build again.
+- a build of the [Serverless Application Repository package](#publish-to-the-aws-serverless-application-repository) from
+  that image, and the same smoke test against it
 
 On `master`, the scan results also go to the repository's Security tab. [CodeQL](.github/workflows/codeql.yml)
 analyzes the Java code, the TypeScript editor and the workflow files. [Dependabot](.github/dependabot.yml) proposes
@@ -282,4 +284,49 @@ The browser tests run against a deployment too:
 cd ui && E2E_BASE_URL=https://abc123.execute-api.eu-north-1.amazonaws.com/plantuml/ npx playwright test
 ```
 
-The project used to be listed in the AWS Serverless Application Repository. It may come back there later.
+## Publish to the AWS Serverless Application Repository
+
+The [Serverless Application Repository](https://aws.amazon.com/serverless/serverlessrepo/) (SAR) lets others deploy the
+service from the AWS console. Its packages are files in S3, and AWS documents no support for container images in ECR. So
+`scripts/build-sar.py` repackages the image as .zip functions with the fonts in a layer, and generates the SAR template
+from `template.yml`. CI builds and smoke tests this
+package on every change. Publishing is done by hand.
+
+Once per AWS account, create the S3 bucket that SAR reads the package from. Its name is in the stack output `BucketName`:
+
+```bash
+aws cloudformation deploy --region us-east-1 --stack-name plantuml-sar-bucket --template-file deploy/sar-bucket.yml
+```
+
+For each version, first push its tag (such as `v1.0.0`), because the listing links to the source code there. Check out the
+tag, [build the image](#build) and package it. On an ARM computer, such as a Mac with Apple silicon, build the image with
+`docker build --platform linux/amd64`, because the functions run on x86_64.
+
+```bash
+scripts/build-sar.py --version 1.0.0
+```
+
+```bash
+python3 scripts/smoke-test.py plantuml-serverless-sar:local
+```
+
+```bash
+sam package --region us-east-1 --template-file target/sar/template.yaml --s3-bucket BUCKET_NAME \
+  --output-template-file target/sar/packaged.yaml
+```
+
+```bash
+sam publish --region us-east-1 --template target/sar/packaged.yaml
+```
+
+A new application is private: only the publishing account sees it. Deploy it from the
+[SAR console](https://console.aws.amazon.com/serverlessrepo/home?region=us-east-1) and
+[check the deployment](#check-a-deployment). Then make it public, in all regions, with the application ARN from
+`sam publish`. Versions published after that are public right away.
+
+```bash
+aws serverlessrepo put-application-policy --region us-east-1 --application-id APPLICATION_ARN \
+  --statements 'Principals=*,Actions=Deploy'
+```
+
+The listing's text is in [`sar/README.md`](sar/README.md) and in `scripts/build-sar.py`.

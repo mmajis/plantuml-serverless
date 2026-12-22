@@ -11,7 +11,7 @@ happen.
 ## Supported versions
 
 Only the latest release and the `master` branch get security fixes. Releases before the 2026
-modernization (v0.3.1 and older) are not safe to run: see the warning in the README.
+modernization (v0.3.1 and older) are not safe to run: see the [changelog](CHANGELOG.md).
 
 ## Security model
 

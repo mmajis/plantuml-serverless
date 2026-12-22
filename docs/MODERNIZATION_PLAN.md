@@ -11,6 +11,7 @@ Goals:
 5. Replace the web UI with a new one built from scratch.
 
 The Serverless Application Repository listing is out of scope. It can be added back later if it still makes sense.
+(Update, 2026-12-22: `scripts/build-sar.py` now builds a package for it. See the README.)
 
 ---
 
