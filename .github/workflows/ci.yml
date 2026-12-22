@@ -97,12 +97,17 @@ jobs:
       - name: Build and test
         run: ./mvnw -B --no-transfer-progress verify -Pe2e
 
-      # The same check the deploy workflow runs against the live API, here against the local API server
+      # The same check the deploy workflow runs against the live API, here against the local API server:
+      # under the stage path, and at the root like on a custom domain
       - name: API check
         run: |
-          java -cp "target/classes:target/test-classes:target/dependency/*" com.nitor.plantuml.contract.LocalApiServer 8788 &
-          for _ in $(seq 30); do curl -fs -o /dev/null http://localhost:8788/plantuml/ && break; sleep 1; done
-          python3 scripts/api-check.py http://localhost:8788/plantuml
+          server=(java -cp "target/classes:target/test-classes:target/dependency/*" com.nitor.plantuml.contract.LocalApiServer)
+          "${server[@]}" 8788 &
+          "${server[@]}" 8789 / &
+          for url in http://localhost:8788/plantuml http://localhost:8789; do
+            for _ in $(seq 30); do curl -fs -o /dev/null "${url}/" && break; sleep 1; done
+            python3 scripts/api-check.py "${url}"
+          done
 
       - name: Upload test reports
         if: failure()

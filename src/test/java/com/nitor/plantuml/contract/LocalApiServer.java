@@ -24,29 +24,31 @@ import java.util.regex.Pattern;
  *
  * <pre>./mvnw test-compile exec:java@local-api</pre>
  * or, after a build: {@code java -cp "target/classes:target/test-classes:target/dependency/*"
- * com.nitor.plantuml.contract.LocalApiServer [port]}
+ * com.nitor.plantuml.contract.LocalApiServer [port] [base path]}. The base path is "/plantuml" by
+ * default; "/" serves the API at the root, like a custom domain does.
  */
 public final class LocalApiServer {
 
-    private static final String STAGE = "/plantuml";
-    private static final Pattern ROUTE = Pattern.compile("^" + STAGE + "/(\\w+)/([^/]+)$");
-
+    private final String basePath; // without a trailing slash, so empty at the root
+    private final Pattern routePattern;
     private final Map<String, RequestStreamHandler> handlers = new HashMap<>();
     private final RequestStreamHandler ui = new UIHandler();
 
-    private LocalApiServer() {
+    private LocalApiServer(String basePath) {
+        this.basePath = basePath.replaceAll("/+$", "");
+        this.routePattern = Pattern.compile("^" + Pattern.quote(this.basePath) + "/(\\w+)/([^/]+)$");
         // One handler instance per route, like one warm Lambda instance per function.
         Lambda.ROUTES.forEach((route, supplier) -> handlers.put(route, supplier.get()));
     }
 
     public static void main(String[] args) throws IOException {
         int port = args.length > 0 ? Integer.parseInt(args[0]) : 8080;
-        LocalApiServer api = new LocalApiServer();
+        LocalApiServer api = new LocalApiServer(args.length > 1 ? args[1] : "/plantuml");
         HttpServer server = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), port), 0);
         server.createContext("/", api::handle);
         server.setExecutor(Executors.newVirtualThreadPerTaskExecutor());
         server.start();
-        System.out.println("PlantUML Serverless API on http://localhost:" + port + STAGE + "/");
+        System.out.println("PlantUML Serverless API on http://localhost:" + port + api.basePath + "/");
     }
 
     private void handle(HttpExchange exchange) throws IOException {
@@ -59,8 +61,8 @@ public final class LocalApiServer {
             String path = uri.getRawPath();
             ApiEvent event;
             RequestStreamHandler handler;
-            Matcher route = ROUTE.matcher(path);
-            if (path.equals(STAGE) || path.equals(STAGE + "/")) {
+            Matcher route = routePattern.matcher(path);
+            if (path.equals(basePath) || path.equals(basePath + "/")) {
                 event = ApiEvent.forUi(path);
                 handler = ui;
             } else if (route.matches() && handlers.containsKey(route.group(1))) {

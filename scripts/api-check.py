@@ -10,7 +10,8 @@ diagram cannot read the function's environment (%getenv).
 
 Usage: scripts/api-check.py BASE_URL
   BASE_URL is the stage URL, for example https://abc123.execute-api.eu-north-1.amazonaws.com/plantuml
-  (the ApiUrl output of the stack), or http://localhost:8787/plantuml for the local API server.
+  (the ApiUrl output of the stack), the custom domain, for example https://plantuml.myexample.com
+  (CustomDomainUrl), or http://localhost:8787/plantuml for the local API server.
 With GITHUB_STEP_SUMMARY set, it also writes the results there as Markdown.
 Needs Python 3 only.
 """
@@ -18,10 +19,12 @@ import base64
 import gzip
 import json
 import os
+import socket
 import statistics
 import sys
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 import xml.dom.minidom
 import zlib
@@ -82,6 +85,21 @@ def get_when_routed(url, headers=None):
         status, response_headers, body, seconds = get(url, headers)
         if status != 403 or response_headers.get("x-amzn-errortype") != NOT_YET_ROUTED or time.time() > deadline:
             return status, response_headers, body, seconds
+        time.sleep(3)
+
+
+def wait_for_custom_domain(base):
+    """Waits until a new custom domain resolves and API Gateway has mapped it to the stage (until then
+    it answers 403 ForbiddenException). The requests never reach a function."""
+    deadline = time.time() + PROPAGATION_WAIT
+    while time.time() < deadline:
+        try:
+            _, response_headers, _, _ = get(base + "/no-such-route")
+            if response_headers.get("x-amzn-errortype") != "ForbiddenException":
+                return
+        except urllib.error.URLError as error:
+            if not isinstance(error.reason, socket.gaierror):
+                raise
         time.sleep(3)
 
 
@@ -174,11 +192,15 @@ def run(base):
     checker = Checker(base)
     seq, classes = encode(SEQUENCE), encode(CLASSES)
 
+    wait_for_custom_domain(checker.base)
     baseline = network_baseline(checker.base)
     checker.baseline = baseline
     print("Network baseline (a request the gateway answers without a function): %.0f ms" % (baseline * 1000))
     print("First request per route (cold right after a deployment):")
-    checker.check("GET / without trailing slash", "", 301, [header("location", "/plantuml/")])
+    # At the root of a custom domain there is no path to add the slash to.
+    base_path = urllib.parse.urlsplit(checker.base).path
+    if base_path:
+        checker.check("GET / without trailing slash", "", 301, [header("location", base_path + "/")])
     _, page_headers, _ = checker.check("GET / (editor page, gzip)", "/", 200,
                                        [HTML, EDITOR_CSP, NO_FRAMES, NOSNIFF, gzipped_page, header("etag", "ui-")],
                                        {"Accept-Encoding": "gzip"})
