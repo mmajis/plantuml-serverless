@@ -89,7 +89,9 @@ Resources:
 
   # CloudFormation uses this role to create the stack's resources, so the deploy role itself never
   # holds Lambda, API Gateway or IAM permissions. Everything is limited to names that start with the
-  # stack name, except API Gateway, whose ARNs carry no name.
+  # stack name, except API Gateway, whose ARNs carry no name. The actions follow the handler
+  # permissions in the CloudFormation resource schemas of the resource types template.yml uses,
+  # without those for features it does not use (VPC, KMS keys, layers, code signing, S3 code).
   CloudFormationExecutionRole:
     Type: AWS::IAM::Role
     Properties:
@@ -109,6 +111,11 @@ Resources:
           PolicyDocument:
             Version: '2012-10-17'
             Statement:
+              # With an execution role, CloudFormation also runs the SAM transform as this role.
+              - Sid: SamTransform
+                Effect: Allow
+                Action: cloudformation:CreateChangeSet
+                Resource: !Sub "arn:${AWS::Partition}:cloudformation:${AWS::Region}:aws:transform/Serverless-2016-10-31"
               - Sid: Functions
                 Effect: Allow
                 Action:
@@ -118,6 +125,10 @@ Resources:
                   - lambda:UpdateFunctionConfiguration
                   - lambda:PutFunctionConcurrency
                   - lambda:DeleteFunctionConcurrency
+                  - lambda:PutFunctionRecursionConfig
+                  - lambda:PutFunctionScalingConfig
+                  - lambda:PutRuntimeManagementConfig
+                  - lambda:PublishVersion
                   - lambda:AddPermission
                   - lambda:RemovePermission
                   - lambda:TagResource
@@ -142,6 +153,10 @@ Resources:
                   - iam:PutRolePolicy
                   - iam:DeleteRolePolicy
                   - iam:GetRolePolicy
+                  - iam:ListRolePolicies
+                  - iam:ListAttachedRolePolicies
+                  - iam:UpdateRole
+                  - iam:UpdateRoleDescription
                   - iam:TagRole
                   - iam:UntagRole
                 Resource: !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${ServiceStackName}-*"
@@ -162,12 +177,18 @@ Resources:
                   - logs:TagResource
                   - logs:UntagResource
                   - logs:ListTagsForResource
+                  - logs:GetDataProtectionPolicy
+                  - logs:DeleteDataProtectionPolicy
+                  - logs:DescribeIndexPolicies
+                  - logs:DeleteIndexPolicy
                 Resource:
                   - !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/${ServiceStackName}/*"
                   - !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/${ServiceStackName}/*:*"
-              - Sid: DescribeLogGroups
+              - Sid: DescribeLogs
                 Effect: Allow
-                Action: logs:DescribeLogGroups
+                Action:
+                  - logs:DescribeLogGroups
+                  - logs:DescribeResourcePolicies
                 Resource: "*"
               - Sid: RestApi
                 Effect: Allow
@@ -177,6 +198,7 @@ Resources:
                   - apigateway:PUT
                   - apigateway:PATCH
                   - apigateway:DELETE
+                  - apigateway:UpdateRestApiPolicy
                 Resource:
                   - !Sub "arn:${AWS::Partition}:apigateway:${AWS::Region}::/restapis"
                   - !Sub "arn:${AWS::Partition}:apigateway:${AWS::Region}::/restapis/*"

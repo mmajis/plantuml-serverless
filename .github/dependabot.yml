@@ -5,8 +5,9 @@
 # that gets pulled within days never reaches a pull request. Security updates skip the cooldown.
 #
 # Not covered here, bump by hand: Node.js and npm (.nvmrc, ui/package.json engines and
-# packageManager, pom.xml node.version and npm.version), the Maven wrapper, and the tool versions
-# in .github/workflows/ci.yml. Moving to a new Java or Node.js LTS is a deliberate change.
+# packageManager, pom.xml node.version and npm.version) and the tool versions in
+# .github/workflows/ci.yml and deploy.yml. The Maven version the wrapper downloads is covered by the
+# maven entry (URL and checksum in .mvn/wrapper/maven-wrapper.properties). Moving to a new Java or Node.js LTS is a deliberate change.
 
 version: 2
 
