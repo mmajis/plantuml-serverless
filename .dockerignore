@@ -1,5 +1,6 @@
-# The image only needs the Maven build output (see lambdacontainer/Dockerfile).
+# The image only needs the Maven build output and the font settings (see lambdacontainer/Dockerfile).
 # Everything else stays out of the build context, including ui/node and node_modules.
 *
 !target/classes
 !target/dependency
+!lambdacontainer/fonts.conf

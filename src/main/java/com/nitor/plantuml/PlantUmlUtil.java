@@ -19,6 +19,8 @@ import org.apache.logging.log4j.Logger;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.io.InputStream;
+import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
@@ -61,6 +63,17 @@ public class PlantUmlUtil {
    */
   static final List<String> DIAGRAM_CONFIG = List.of("!pragma layout smetana");
 
+  /** Changes when the image's code, themes, PlantUML or fonts do. Empty outside the image. */
+  private static final String IMAGE_REVISION = readImageRevision();
+
+  private static String readImageRevision() {
+    try (InputStream in = PlantUmlUtil.class.getResourceAsStream("/image-revision")) {
+      return in == null ? "" : new String(in.readAllBytes(), StandardCharsets.US_ASCII).trim();
+    } catch (IOException e) {
+      throw new UncheckedIOException("failed to read the image revision", e);
+    }
+  }
+
   public SourceStringReader readDiagram(String encodedUml) {
     String uml = decodeUml(encodedUml);
     return new SourceStringReader(Defines.createEmpty(), uml, DIAGRAM_CONFIG);
@@ -74,7 +87,7 @@ public class PlantUmlUtil {
     try {
       MessageDigest msgDigest = MessageDigest.getInstance("SHA-256");
       byte[] digest = msgDigest.digest(uml.getBytes(StandardCharsets.UTF_8));
-      return typeIdentifier + Version.etag() + new AsciiEncoder().encode(digest);
+      return typeIdentifier + Version.etag() + IMAGE_REVISION + new AsciiEncoder().encode(digest);
     } catch (NoSuchAlgorithmException e) {
       logger.error("failed to digest uml", e);
       return NOETAG;

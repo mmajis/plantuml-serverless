@@ -30,6 +30,14 @@ Upgrade from any earlier release: versions up to 0.3.1 are insecure.
 - ETags change (SHA-256), so cached diagrams are fetched again once.
 - Error images from PlantUML show the `!pragma layout smetana` line the service adds.
 
+### Fonts
+
+- Diagrams use Liberation Sans, which is as wide as Helvetica and Arial. Browsers no longer squeeze or stretch the text
+  of SVG diagrams, which was most visible in the italic labels of C4 diagrams. Box sizes change slightly.
+- Monospace text uses Source Code Pro.
+- ETags change whenever the code, themes, PlantUML or fonts in the image do, so browsers don't keep showing an
+  old version of a diagram.
+
 ### Nitor theme
 
 - `!theme nitor` and `!theme nitor-dark` render diagrams in the Nitor brand colours, C4 included. Diagrams without a

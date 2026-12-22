@@ -78,6 +78,17 @@ The colours come from the `@nitorcreations/brand` tokens. The brand doesn't defi
 is decided in [the theme file](src/main/resources/themes/puml-theme-nitor.puml). The theme uses a generic sans-serif
 font, because the brand fonts aren't installed on the server.
 
+## Fonts
+
+Diagrams use Liberation Sans, and Source Code Pro for monospace text (`""text""` and `<code>`). Both are set in
+[lambdacontainer/fonts.conf](lambdacontainer/fonts.conf).
+
+- **PNG** always shows these fonts.
+- **SVG** doesn't contain fonts: the browser uses its own sans-serif and monospace fonts, but keeps the word widths from
+  the server. Liberation Sans is as wide as Helvetica and Arial, so text keeps its normal letter spacing there.
+- For monospace text, write `skinparam defaultFontName monospace` rather than `Source Code Pro`. With the font's own
+  name, an SVG falls back to a serif font for anyone who doesn't have it installed.
+
 ## Build
 
 Requires JDK 25 and Docker. Maven comes with the wrapper, and it downloads the pinned Node.js (26 LTS) and npm for the

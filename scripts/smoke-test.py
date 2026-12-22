@@ -3,14 +3,16 @@
 
 Starts the image once per handler with the Lambda Runtime Interface Emulator that the
 AWS base image ships with, sends it an API Gateway proxy event and checks the response.
-It also checks that %getenv cannot read a secret from the function's environment and
-that logs come out as JSON when Lambda asks for that format.
+It also checks that %getenv cannot read a secret from the function's environment, that
+logs come out as JSON when Lambda asks for that format, and that text is measured with the
+fonts set in lambdacontainer/fonts.conf.
 
 Usage: scripts/smoke-test.py [image]     (default image: plantuml-serverless:local)
 Needs Docker and Python 3, nothing else.
 """
 import base64
 import json
+import re
 import subprocess
 import sys
 import time
@@ -18,6 +20,8 @@ import urllib.request
 import zlib
 
 IMAGE = sys.argv[1] if len(sys.argv) > 1 else "plantuml-serverless:local"
+IMAGE_REVISION = subprocess.check_output(
+    ["docker", "run", "--rm", "--entrypoint", "cat", IMAGE, "/var/task/image-revision"], text=True).strip()
 CANARY = "canary-secret-in-container"
 BASE_PORT = 9100
 
@@ -79,10 +83,15 @@ CLASSES = "@startuml\nclass Foo\nclass Bar\nFoo --> Bar\n@enduml"
 C4 = ('@startuml\n!include <C4/C4_Container>\nPerson(u, "User")\nSystem(s, "Sys")\n'
       'Rel(u, s, "uses")\n@enduml')
 GETENV = '@startuml\nBob -> Alice : [%%getenv("AWS_SECRET_ACCESS_KEY")]\n@enduml'.replace("%%", "%")
+FONTS = '@startuml\nBob -> Alice : plain **bold** //italic// ""mono""\n@enduml'
 MATH = "@startmath\nx^2+\\sqrt{y}\n@endmath"
 
 SVG = "image/svg+xml;charset=UTF-8"
 TEXT = "text/plain;charset=UTF-8"
+
+# Width of each word in em. The first three are Helvetica's, which Arial and Liberation Sans share.
+# The last is Source Code Pro's; DejaVu Sans Mono, for example, would give 2.408.
+WORD_WIDTHS = {"plain": 2.112, "bold": 2.111, "italic": 2.000, "mono": 2.400}
 
 # handler, route, diagram source, expected status, expected Content-Type, extra environment
 CASES = [
@@ -94,12 +103,27 @@ CASES = [
     ("MapHandler", "map", SEQUENCE, 200, TEXT, {}),
     ("SyntaxHandler", "check", SEQUENCE, 200, "application/json", {}),
     ("SvgHandler", "svg", GETENV, 200, SVG, {}),
+    ("SvgHandler", "svg", FONTS, 200, SVG, {}),
     # Diagrams that do not start with @startuml keep the 422 status (decision D4).
     ("PngHandler", "png", MATH, 422, "image/png", {}),
     # The same JSON log format and level settings that template.yml gives every function.
     ("SvgHandler", "svg", SEQUENCE, 200, SVG,
      {"AWS_LAMBDA_LOG_FORMAT": "JSON", "AWS_LAMBDA_LOG_LEVEL": "DEBUG"}),
 ]
+
+
+def font_problems(svg):
+    problems = []
+    for word, want in WORD_WIDTHS.items():
+        match = re.search(r'<text ([^>]*)>%s</text>' % word, svg)
+        attributes = dict(re.findall(r'([\w-]+)="([^"]*)"', match.group(1))) if match else {}
+        if "textLength" not in attributes:
+            problems.append('no measured text "%s"' % word)
+            continue
+        width = float(attributes["textLength"]) / float(attributes["font-size"])
+        if abs(width - want) > 0.005:
+            problems.append('"%s" is %.3f em wide, wanted %.3f: not the expected font' % (word, width, want))
+    return problems
 
 
 def json_debug_lines(logs):
@@ -139,6 +163,11 @@ def run_case(port, handler, route, source, want_status, want_type, env):
             policy = (response.get("headers") or {}).get("Content-Security-Policy", "")
             if "script-src 'sha256-" not in policy:
                 problems.append("editor page without its hash-based Content-Security-Policy")
+        if source == FONTS:
+            problems += font_problems(body.decode())
+        if handler in ("PngHandler", "SvgHandler") and status == 200:
+            if IMAGE_REVISION not in (response.get("headers") or {}).get("ETag", ""):
+                problems.append("ETag without the image revision")
         if CANARY.encode() in body:
             problems.append("secret from the environment leaked into the response")
 
