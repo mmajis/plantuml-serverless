@@ -1,89 +1,100 @@
-/* PlantUML Serverless editor. System fonts only: the page loads nothing from other origins. */
+/*
+ * PlantUML Serverless editor, in the Nitor brand: a neutral base with red as the accent, flat surfaces.
+ * Colours are the semantic UI tokens of @nitorcreations/brand (a private package, so the values are
+ * copied here); the --syntax-* mapping is decided here. System fonts only: the page loads nothing from
+ * other origins, and the brand fonts aren't included.
+ */
 
 :root {
   --font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
   --font-mono: ui-monospace, "SF Mono", "Cascadia Code", "JetBrains Mono", Menlo, Consolas, monospace;
   --editor-font-size: 13.5px;
   --radius: 8px;
-  --radius-small: 6px;
+  --radius-small: 4px;
   --topbar-height: 52px;
   --statusbar-height: 36px;
   --split: 45%;
+  --focus-ring: 0 0 0 2px var(--surface), 0 0 0 4px var(--text);
 
   /* light theme */
-  --bg: #f3f4f6;
-  --surface: #ffffff;
+  --bg: #e6e6e6;
+  --surface: #f5f5f5;
   --surface-raised: #ffffff;
-  --surface-sunken: #eceef1;
+  --field: #ffffff;
+  --track: rgb(0 0 0 / 0.06);
+  --hover: rgb(11 11 11 / 0.05);
   --paper-bg: #ffffff;
-  --border: #e2e4e9;
-  --border-strong: #cdd1d9;
-  --text: #1a1d23;
-  --text-muted: #5b6270;
-  --text-faint: #9aa1ad;
-  --accent: #2f5bd3;
-  --accent-hover: #2549b0;
-  --accent-soft: #e6ecfb;
-  --accent-text: #ffffff;
-  --danger: #c4314b;
-  --danger-soft: #fbeaed;
-  --ok: #1f8a4c;
-  --warn: #b26b00;
-  --active-line: #f6f7f9;
-  --selection: #d5e0fa;
-  --selection-match: #e8eefc;
-  --focus-ring: 0 0 0 3px rgb(47 91 211 / 0.35);
-  --shadow: 0 1px 2px rgb(16 24 40 / 0.06), 0 8px 24px rgb(16 24 40 / 0.12);
-  --paper-shadow: 0 1px 2px rgb(16 24 40 / 0.06), 0 2px 8px rgb(16 24 40 / 0.06);
+  --border: rgb(11 11 11 / 0.12);
+  --border-strong: #838383;
+  --text: #0b0b0b;
+  --text-muted: #505050;
+  --text-faint: #676767;
+  --accent: #f73928; /* indicators only: too little contrast for text */
+  --accent-soft: #fff2e5;
+  --inverse: #0b0b0b;
+  --inverse-hover: #323232;
+  --on-inverse: #f5f5f5;
+  --link-hover: #a6231e;
+  --danger: #bc262b;
+  --danger-soft: #feebea;
+  --ok: #137638;
+  --warn: #8a5a00;
+  --active-line: rgb(11 11 11 / 0.04);
+  --selection: #fdd3b1;
+  --selection-match: #fff2e5;
+  --scrim: rgb(11 11 11 / 0.4);
+  --shadow: 0 4px 16px rgb(11 11 11 / 0.1);
 
-  --syntax-comment: #8a919c;
-  --syntax-start: #7a3fc4;
-  --syntax-directive: #b4237a;
-  --syntax-keyword: #2f5bd3;
-  --syntax-string: #20793f;
-  --syntax-arrow: #c05a00;
-  --syntax-value: #a0510a;
-  --syntax-stereotype: #0f7c8c;
-  --syntax-variable: #7a3fc4;
+  --syntax-comment: #676767;
+  --syntax-start: #0b0b0b;
+  --syntax-directive: #801313;
+  --syntax-keyword: #a6231e;
+  --syntax-string: #137638;
+  --syntax-arrow: #505050;
+  --syntax-value: #8a5a00;
+  --syntax-stereotype: #1f5fae;
+  --syntax-variable: #801313;
 
   color-scheme: light;
 }
 
 :root[data-theme="dark"] {
-  --bg: #111317;
-  --surface: #181b20;
-  --surface-raised: #20242b;
-  --surface-sunken: #0d0f12;
+  --bg: #0b0b0b;
+  --surface: #171717;
+  --surface-raised: #1f1f1f;
+  --field: #171717;
+  --track: rgb(255 255 255 / 0.06);
+  --hover: rgb(255 255 255 / 0.06);
   --paper-bg: #ffffff;
-  --border: #2a2f37;
-  --border-strong: #3a404a;
-  --text: #e6e8ec;
-  --text-muted: #a3aab6;
-  --text-faint: #646b77;
-  --accent: #7aa2ff;
-  --accent-hover: #9bb9ff;
-  --accent-soft: #233257;
-  --accent-text: #0d1424;
-  --danger: #ff7b8e;
-  --danger-soft: #3a1e25;
-  --ok: #5ccf8a;
-  --warn: #f0b45a;
-  --active-line: #1e2228;
-  --selection: #2c3d66;
-  --selection-match: #253150;
-  --focus-ring: 0 0 0 3px rgb(122 162 255 / 0.4);
-  --shadow: 0 1px 2px rgb(0 0 0 / 0.4), 0 12px 32px rgb(0 0 0 / 0.45);
-  --paper-shadow: 0 0 0 1px rgb(255 255 255 / 0.06);
+  --border: rgb(255 255 255 / 0.1);
+  --border-strong: #868686;
+  --text: #f5f5f5;
+  --text-muted: #b5b5b5;
+  --text-faint: #868686;
+  --accent-soft: rgb(247 57 40 / 0.16);
+  --inverse: #f5f5f5;
+  --inverse-hover: #e6e6e6;
+  --on-inverse: #0b0b0b;
+  --link-hover: #fa784e;
+  --danger: #fa784e;
+  --danger-soft: #3a1410;
+  --ok: #4ec27a;
+  --warn: #fec001;
+  --active-line: rgb(255 255 255 / 0.04);
+  --selection: #323232;
+  --selection-match: #3a1410;
+  --scrim: rgb(0 0 0 / 0.6);
+  --shadow: 0 4px 16px rgb(0 0 0 / 0.4);
 
-  --syntax-comment: #6f7785;
-  --syntax-start: #c49bff;
-  --syntax-directive: #f38bc4;
-  --syntax-keyword: #7aa2ff;
-  --syntax-string: #7fd197;
-  --syntax-arrow: #ffad66;
-  --syntax-value: #f2c078;
-  --syntax-stereotype: #5fd4e0;
-  --syntax-variable: #c49bff;
+  --syntax-comment: #868686;
+  --syntax-start: #f5f5f5;
+  --syntax-directive: #fba070;
+  --syntax-keyword: #fa784e;
+  --syntax-string: #4ec27a;
+  --syntax-arrow: #b5b5b5;
+  --syntax-value: #fec001;
+  --syntax-stereotype: #6cb0f2;
+  --syntax-variable: #fba070;
 
   color-scheme: dark;
 }
@@ -130,7 +141,13 @@ body {
 }
 
 a {
-  color: var(--accent);
+  color: inherit;
+  text-underline-offset: 2px;
+  transition: color 150ms;
+}
+
+a:not(.button, .brand):hover {
+  color: var(--link-hover);
 }
 
 :focus-visible {
@@ -144,8 +161,8 @@ kbd {
   padding: 1px 6px;
   border: 1px solid var(--border-strong);
   border-bottom-width: 2px;
-  border-radius: 5px;
-  background: var(--surface-sunken);
+  border-radius: var(--radius-small);
+  background: var(--track);
   font: 12px/1.5 var(--font-sans);
   text-align: center;
 }
@@ -178,7 +195,7 @@ code {
   padding: 0 12px;
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-small);
-  background: var(--surface);
+  background: transparent;
   color: var(--text);
   font: 500 13px/1 var(--font-sans);
   text-decoration: none;
@@ -189,7 +206,7 @@ code {
 
 .button:hover,
 .icon-button:hover {
-  background: var(--surface-sunken);
+  background: var(--hover);
 }
 
 .icon-button {
@@ -210,14 +227,19 @@ code {
 }
 
 .button-primary {
-  border-color: var(--accent);
-  background: var(--accent);
-  color: var(--accent-text);
+  border-color: var(--inverse);
+  background: var(--inverse);
+  color: var(--on-inverse);
+}
+
+/* The red icon on the black button is the brand's accent for the main action. */
+.button-primary .icon {
+  color: var(--accent);
 }
 
 .button-primary:hover {
-  border-color: var(--accent-hover);
-  background: var(--accent-hover);
+  border-color: var(--inverse-hover);
+  background: var(--inverse-hover);
 }
 
 .button-small {
@@ -230,7 +252,7 @@ code {
   margin-left: 2px;
   padding: 0 5px;
   border: none;
-  background: rgb(255 255 255 / 0.18);
+  background: color-mix(in srgb, currentColor 18%, transparent);
   color: inherit;
   font-size: 11px;
   line-height: 18px;
@@ -248,14 +270,15 @@ code {
   padding: 0 30px 0 12px;
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-small);
-  background: var(--surface);
+  background: var(--field);
   color: var(--text);
   font: 500 13px/1 var(--font-sans);
   cursor: pointer;
+  transition: border-color 120ms;
 }
 
 .select-wrap select:hover {
-  background: var(--surface-sunken);
+  border-color: var(--text);
 }
 
 .select-wrap select:focus-visible {
@@ -277,7 +300,7 @@ code {
   padding: 2px;
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-small);
-  background: var(--surface-sunken);
+  background: var(--track);
   min-inline-size: 0;
 }
 
@@ -292,10 +315,12 @@ code {
   align-items: center;
   height: 26px;
   padding: 0 11px;
-  border-radius: 4px;
+  border-radius: 2px;
   color: var(--text-muted);
-  font: 600 12px/1 var(--font-sans);
-  letter-spacing: 0.02em;
+  font: 600 11px/1 var(--font-mono);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  transition: background-color 120ms, color 120ms;
   cursor: pointer;
   user-select: none;
 }
@@ -305,9 +330,8 @@ code {
 }
 
 .segmented input:checked + label {
-  background: var(--surface);
-  color: var(--text);
-  box-shadow: 0 1px 2px rgb(16 24 40 / 0.12), 0 0 0 1px var(--border);
+  background: var(--inverse);
+  color: var(--on-inverse);
 }
 
 .segmented input:focus-visible + label {
@@ -355,13 +379,12 @@ code {
   width: 12px;
   height: 12px;
   border-radius: 50%;
-  background: #fff;
-  box-shadow: 0 1px 2px rgb(0 0 0 / 0.25);
+  background: var(--surface);
   transition: transform 120ms;
 }
 
 .switch input:checked + .switch-track {
-  background: var(--accent);
+  background: var(--inverse);
 }
 
 .switch input:checked + .switch-track::after {
@@ -401,19 +424,15 @@ code {
   color: var(--accent);
 }
 
-:root[data-theme="dark"] .brand-logo {
-  color: #3d68dd;
-}
-
 .brand-name {
-  font-weight: 650;
+  font-weight: 500;
   font-size: 15px;
   letter-spacing: -0.01em;
 }
 
 .brand-muted {
   color: var(--text-muted);
-  font-weight: 500;
+  font-weight: 400;
 }
 
 .toolbar {
@@ -570,7 +589,6 @@ body.shared #render-button {
   padding: 16px;
   border-radius: var(--radius);
   background: var(--paper-bg);
-  box-shadow: var(--paper-shadow);
   transition: opacity 160ms;
 }
 
@@ -582,7 +600,7 @@ body.shared #render-button {
 
 .paper pre {
   margin: 0;
-  color: #1a1d23;
+  color: #0b0b0b;
   font: 13px/1.25 var(--font-mono);
 }
 
@@ -641,7 +659,7 @@ body.shared #render-button {
 }
 
 .zoom-level:hover {
-  background: var(--surface-sunken);
+  background: var(--hover);
 }
 
 /* ------------------------------------------------------------ status bar */
@@ -713,7 +731,7 @@ body.shared #render-button {
 
 .size {
   color: var(--text-faint);
-  font-variant-numeric: tabular-nums;
+  font: 11px/1 var(--font-mono);
 }
 
 .size.warn {
@@ -729,7 +747,7 @@ body.shared #render-button {
   min-width: 260px;
   padding: 6px;
   border: 1px solid var(--border);
-  border-radius: 10px;
+  border-radius: var(--radius);
   background: var(--surface-raised);
   color: var(--text);
   box-shadow: var(--shadow);
@@ -753,7 +771,7 @@ body.shared #render-button {
 
 .menu [role="menuitem"]:hover,
 .menu [role="menuitem"]:focus-visible {
-  background: var(--accent-soft);
+  background: var(--hover);
   box-shadow: none;
 }
 
@@ -785,27 +803,29 @@ body.shared #render-button {
 .setting legend {
   margin-bottom: 6px;
   color: var(--text-muted);
-  font-weight: 600;
-  font-size: 12px;
+  font: 400 11px/1.45 var(--font-mono);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
 }
 
 .dialog {
   width: min(560px, calc(100vw - 32px));
   padding: 24px 28px;
   border: 1px solid var(--border);
-  border-radius: 12px;
+  border-radius: var(--radius);
   background: var(--surface-raised);
   color: var(--text);
   box-shadow: var(--shadow);
 }
 
 .dialog::backdrop {
-  background: rgb(10 12 16 / 0.45);
+  background: var(--scrim);
 }
 
 .dialog h2 {
   margin: 0 0 12px;
-  font-size: 16px;
+  font-weight: 500;
+  font-size: 18px;
 }
 
 .dialog h2 + p,
@@ -851,8 +871,8 @@ body.shared #render-button {
   transform: translateX(-50%);
   padding: 8px 14px;
   border-radius: var(--radius);
-  background: var(--text);
-  color: var(--surface);
+  background: var(--inverse);
+  color: var(--on-inverse);
   font-weight: 500;
   font-size: 13px;
   box-shadow: var(--shadow);
