@@ -20,7 +20,7 @@ Parameters:
     MaxValue: 10240
     Description: >-
       Memory for each function in MB. Lambda gives CPU in proportion (1769 MB is one vCPU), and
-      rendering is CPU bound: cold starts take about 6 s at 512 MB and about 1.2 s at 2048 MB, and
+      rendering is CPU bound: in the Lambda emulator, cold starts take about 6 s at 512 MB and about 1.2 s at 2048 MB, and
       warm requests cost about the same per request, because they finish faster.
   ReservedConcurrency:
     Type: Number
