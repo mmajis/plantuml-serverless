@@ -1,0 +1,548 @@
+---
+name: nitor
+display_name: Nitor
+description: Nitor brand colours. A calm neutral base with red as a deliberate accent, in light and dark.
+author: Nitor
+version: 1.0.0
+source: https://github.com/mmajis/plantuml-serverless
+---
+''
+'' Usage:            !theme nitor
+'' Dark version:     !theme nitor-dark   (or set $NITOR_MODE to "dark" before "!theme nitor")
+'' No background:    !$NITOR_BG = "transparent"   before the !theme line
+''
+'' Stereotypes for single elements: <<highlight>>, <<accent>>, <<primary>>, <<muted>>
+''
+'' Colours are the palette and semantic tokens of @nitorcreations/brand. How they are used in
+'' diagrams is decided here: the brand book does not define diagram styling.
+''
+!$THEME = "nitor"
+!$NITOR_MODE ?= "light"
+
+'' Fonts. The brand fonts are not installed on the server, so these are generic families.
+!$NITOR_FONT ?= "SansSerif"
+!$NITOR_FONT_LABEL ?= "SansSerif"
+
+'' Same in both modes
+!$RED = "#F73928"
+!$ON_RED = "#0B0B0B"
+
+!if ($NITOR_MODE == "dark")
+  !$NITOR_BG ?= "#0B0B0B"
+  !assume transparent dark
+  !$GROUP = "#171717"
+  !$BOX = "#323232"
+  !$FG = "#F5F5F5"
+  !$FG_MUTED = "#B5B5B5"
+  !$LINE = "#5A5A5A"
+  !$ARROW = "#B5B5B5"
+  !$INVERSE = "#F5F5F5"
+  !$ON_INVERSE = "#0B0B0B"
+  !$TINT = "#3A1410"
+  !$TINT_LINE = "#801313"
+  !$RED_TEXT = "#FA784E"
+  !$C4_1 = "#F5F5F5"
+  !$C4_1_TEXT = "#0B0B0B"
+  !$C4_2 = "#B5B5B5"
+  !$C4_2_TEXT = "#0B0B0B"
+  !$C4_3 = "#5A5A5A"
+  !$C4_3_TEXT = "#F5F5F5"
+!else
+  !$NITOR_BG ?= "#F5F5F5"
+  !assume transparent light
+  !$GROUP = "#E6E6E6"
+  !$BOX = "#FFFFFF"
+  !$FG = "#0B0B0B"
+  !$FG_MUTED = "#5A5A5A"
+  !$LINE = "#B5B5B5"
+  !$ARROW = "#5A5A5A"
+  !$INVERSE = "#0B0B0B"
+  !$ON_INVERSE = "#F5F5F5"
+  !$TINT = "#FFF2E5"
+  !$TINT_LINE = "#FDD3B1"
+  !$RED_TEXT = "#A6231E"
+  !$C4_1 = "#0B0B0B"
+  !$C4_1_TEXT = "#F5F5F5"
+  !$C4_2 = "#323232"
+  !$C4_2_TEXT = "#F5F5F5"
+  !$C4_3 = "#5A5A5A"
+  !$C4_3_TEXT = "#FFFFFF"
+!endif
+
+'' C4: the library only sets these when they are not set yet. Darker means further out.
+!$ELEMENT_FONT_COLOR ?= $C4_1_TEXT
+!$ARROW_COLOR ?= $ARROW
+!$ARROW_FONT_COLOR ?= $FG_MUTED
+!$BOUNDARY_COLOR ?= $FG_MUTED
+!$BOUNDARY_BG_COLOR ?= $GROUP
+!$LEGEND_TITLE_COLOR ?= $FG
+!$LEGEND_FONT_COLOR ?= $FG
+!$PERSON_FONT_COLOR ?= $C4_1_TEXT
+!$PERSON_BG_COLOR ?= $C4_1
+!$PERSON_BORDER_COLOR ?= $C4_1
+!$SYSTEM_FONT_COLOR ?= $C4_2_TEXT
+!$SYSTEM_BG_COLOR ?= $C4_2
+!$SYSTEM_BORDER_COLOR ?= $C4_2
+!$CONTAINER_FONT_COLOR ?= $C4_3_TEXT
+!$CONTAINER_BG_COLOR ?= $C4_3
+!$CONTAINER_BORDER_COLOR ?= $C4_3
+!$COMPONENT_FONT_COLOR ?= $FG
+!$COMPONENT_BG_COLOR ?= $BOX
+!$COMPONENT_BORDER_COLOR ?= $LINE
+!$EXTERNAL_PERSON_FONT_COLOR ?= $FG
+!$EXTERNAL_PERSON_BG_COLOR ?= $GROUP
+!$EXTERNAL_PERSON_BORDER_COLOR ?= $LINE
+!$EXTERNAL_SYSTEM_FONT_COLOR ?= $FG
+!$EXTERNAL_SYSTEM_BG_COLOR ?= $GROUP
+!$EXTERNAL_SYSTEM_BORDER_COLOR ?= $LINE
+!$EXTERNAL_CONTAINER_FONT_COLOR ?= $FG
+!$EXTERNAL_CONTAINER_BG_COLOR ?= $GROUP
+!$EXTERNAL_CONTAINER_BORDER_COLOR ?= $LINE
+!$EXTERNAL_COMPONENT_FONT_COLOR ?= $FG
+!$EXTERNAL_COMPONENT_BG_COLOR ?= $GROUP
+!$EXTERNAL_COMPONENT_BORDER_COLOR ?= $LINE
+!$NODE_FONT_COLOR ?= $FG
+!$NODE_BG_COLOR ?= $GROUP
+!$NODE_BORDER_COLOR ?= $LINE
+!global $ROUNDED_STYLE ?= 1
+!$ROUNDED_BOX_SIZE ?= 8
+
+skinparam useBetaStyle false
+skinparam BackgroundColor $NITOR_BG
+
+<style>
+root {
+  FontName $NITOR_FONT
+  FontSize 13
+  FontColor $FG
+  HyperLinkColor $RED_TEXT
+  LineColor $LINE
+  LineThickness 1
+  BackgroundColor $BOX
+  RoundCorner 8
+  Shadowing 0
+}
+
+document {
+  BackgroundColor $NITOR_BG
+  title {
+    FontSize 20
+    FontWeight 500
+    FontColor $FG
+    Padding 4
+    Margin 4 4 16 4
+    BackgroundColor transparent
+    LineColor transparent
+  }
+  header {
+    FontSize 11
+    FontColor $FG_MUTED
+    BackgroundColor transparent
+    LineColor transparent
+  }
+  footer {
+    FontSize 11
+    FontColor $FG_MUTED
+    BackgroundColor transparent
+    LineColor transparent
+  }
+  caption {
+    FontSize 12
+    FontColor $FG_MUTED
+    Margin 8
+    BackgroundColor transparent
+    LineColor transparent
+  }
+  legend {
+    FontSize 12
+    FontColor $FG
+    BackgroundColor $GROUP
+    LineColor $GROUP
+    RoundCorner 8
+    Padding 8
+  }
+  frame {
+    LineColor $LINE
+    LineThickness 1
+  }
+}
+
+element {
+  LineThickness 1
+}
+
+stereotype {
+  FontName $NITOR_FONT_LABEL
+  FontSize 11
+  FontStyle plain
+  FontColor $FG_MUTED
+}
+
+arrow {
+  FontSize 12
+  FontColor $FG_MUTED
+  LineColor $ARROW
+  LineThickness 1.2
+}
+
+note {
+  FontSize 12
+  FontColor $FG
+  BackgroundColor $TINT
+  LineColor $TINT_LINE
+  LineThickness 1
+  RoundCorner 8
+}
+
+actor, boundary, control, entity {
+  LineColor $FG
+  BackgroundColor $BOX
+}
+
+group {
+  BackgroundColor $GROUP
+  LineColor $LINE
+  LineThickness 1
+  package, folder {
+    LineColor $LINE
+    LineThickness 1
+  }
+}
+
+swimlane {
+  BackgroundColor transparent
+  LineColor $LINE
+  LineThickness 1
+  FontSize 14
+  FontColor $FG
+}
+
+spot {
+  FontColor $ON_INVERSE
+  LineColor transparent
+  spotClass, spotEntity, spotRecord, spotDataClass, spotStruct {
+    BackgroundColor $INVERSE
+    LineColor $INVERSE
+  }
+  spotAbstractClass, spotInterface, spotProtocol, spotMetaClass, spotStereotype {
+    FontColor $FG
+    BackgroundColor $LINE
+    LineColor $LINE
+  }
+  spotEnum, spotAnnotation {
+    FontColor #0B0B0B
+    BackgroundColor #FBA070
+    LineColor #FBA070
+  }
+  spotException {
+    FontColor $ON_RED
+    BackgroundColor $RED
+    LineColor $RED
+  }
+}
+
+visibilityIcon {
+  public {
+    LineColor $FG_MUTED
+    BackgroundColor $FG_MUTED
+  }
+  private {
+    LineColor $FG
+    BackgroundColor $FG
+  }
+  protected {
+    LineColor $FG_MUTED
+    BackgroundColor $LINE
+  }
+  package {
+    LineColor $FG_MUTED
+    BackgroundColor $LINE
+  }
+  IEMandatory {
+    LineColor $FG
+    BackgroundColor $FG
+  }
+}
+
+sequenceDiagram {
+  participant, collections, queue, database {
+    BackgroundColor $BOX
+    LineColor $LINE
+    LineThickness 1
+    RoundCorner 8
+    Padding 10
+  }
+  lifeLine {
+    LineColor $LINE
+    LineThickness 1
+    LineStyle 4-4
+  }
+  activationBox {
+    BackgroundColor $RED
+    LineColor $RED
+  }
+  destroy {
+    LineColor $RED
+    LineThickness 2
+  }
+  box {
+    BackgroundColor $GROUP
+    LineColor $GROUP
+    FontSize 12
+    FontStyle plain
+    FontColor $FG_MUTED
+  }
+  group {
+    BackgroundColor transparent
+    LineColor $LINE
+    LineThickness 1
+    FontSize 12
+    FontStyle plain
+    FontColor $FG_MUTED
+  }
+  groupHeader {
+    BackgroundColor $GROUP
+    LineColor $LINE
+    LineThickness 1
+    FontSize 12
+    FontColor $FG
+  }
+  reference {
+    BackgroundColor $BOX
+    LineColor $LINE
+    LineThickness 1
+  }
+  referenceHeader {
+    BackgroundColor $GROUP
+    LineColor $LINE
+    LineThickness 1
+    FontSize 12
+    FontColor $FG
+  }
+  separator {
+    BackgroundColor $GROUP
+    LineColor $LINE
+    LineThickness 1
+    FontSize 12
+    FontStyle plain
+    FontColor $FG
+  }
+  delay {
+    FontColor $FG_MUTED
+  }
+}
+
+classDiagram, objectDiagram {
+  class, object, map {
+    RoundCorner 8
+    LineColor $LINE
+    header {
+      FontSize 13
+      FontWeight 500
+    }
+  }
+}
+
+stateDiagram {
+  state {
+    RoundCorner 16
+    body {
+      BackgroundColor $GROUP
+    }
+  }
+  circle {
+    start {
+      BackgroundColor $RED
+      LineColor $RED
+    }
+    stop, end {
+      BackgroundColor $FG
+      LineColor $FG
+    }
+  }
+}
+
+activityDiagram {
+  activity {
+    FontSize 13
+    RoundCorner 16
+    LineColor $LINE
+    BackgroundColor $BOX
+  }
+  diamond {
+    FontSize 12
+    BackgroundColor $GROUP
+    LineColor $LINE
+  }
+  arrow {
+    FontSize 12
+  }
+  partition, composite {
+    BackgroundColor $GROUP
+    LineColor $LINE
+    LineThickness 1
+  }
+  activityBar {
+    BackgroundColor $FG
+    LineColor $FG
+  }
+  circle {
+    start {
+      BackgroundColor $RED
+      LineColor $RED
+    }
+    stop, end {
+      BackgroundColor $FG
+      LineColor $FG
+    }
+  }
+}
+
+mindmapDiagram, wbsDiagram {
+  node {
+    BackgroundColor $BOX
+    LineColor $LINE
+    LineThickness 1
+    RoundCorner 8
+  }
+  rootNode {
+    BackgroundColor $INVERSE
+    LineColor $INVERSE
+    FontColor $ON_INVERSE
+  }
+  arrow {
+    LineColor $LINE
+    LineThickness 1.2
+  }
+}
+
+jsonDiagram, yamlDiagram {
+  node {
+    BackgroundColor $BOX
+    LineColor $LINE
+    LineThickness 1
+    RoundCorner 8
+    separator {
+      LineColor $LINE
+      LineThickness 0.5
+    }
+    highlight {
+      BackgroundColor $TINT
+      FontColor $FG
+    }
+  }
+  arrow {
+    LineColor $ARROW
+  }
+}
+
+ganttDiagram {
+  task {
+    BackgroundColor $LINE
+    LineColor $LINE
+    RoundCorner 4
+    Margin 3
+  }
+  undone {
+    BackgroundColor $GROUP
+  }
+  milestone {
+    BackgroundColor $RED
+    LineColor $RED
+  }
+  arrow {
+    LineColor $ARROW
+    LineThickness 1.2
+  }
+  timeline {
+    BackgroundColor transparent
+    FontColor $FG_MUTED
+    LineColor $LINE
+  }
+  closed {
+    BackgroundColor $GROUP
+    FontColor $FG_MUTED
+  }
+  separator {
+    BackgroundColor transparent
+    FontColor $FG
+    LineColor $LINE
+  }
+  verticalSeparator {
+    LineColor $RED
+  }
+}
+
+timingDiagram {
+  LineColor $LINE
+  FontColor $FG
+  FontStyle plain
+  arrow {
+    FontName $NITOR_FONT
+    FontSize 12
+    FontColor $FG_MUTED
+    LineColor $RED
+    LineThickness 1.2
+  }
+  constraintArrow {
+    FontColor $FG_MUTED
+    LineColor $FG_MUTED
+    LineThickness 1.2
+  }
+  clock, binary {
+    LineColor $FG
+    LineThickness 1.5
+  }
+  concise {
+    LineColor $FG_MUTED
+    BackgroundColor $BOX
+    LineThickness 1.2
+  }
+  robust {
+    LineColor $FG
+    BackgroundColor $GROUP
+    LineThickness 1.5
+  }
+  highlight {
+    BackgroundColor $TINT
+    LineColor $TINT_LINE
+  }
+}
+
+nwdiagDiagram {
+  network {
+    BackgroundColor $INVERSE
+    LineColor $INVERSE
+    FontColor $FG
+  }
+  group {
+    BackgroundColor $GROUP
+    LineColor $GROUP
+  }
+  server {
+    BackgroundColor $BOX
+    LineColor $LINE
+  }
+}
+
+.highlight {
+  BackgroundColor $TINT
+  LineColor $RED
+  LineThickness 1.5
+}
+.accent {
+  BackgroundColor $RED
+  LineColor $RED
+  FontColor $ON_RED
+}
+.primary {
+  BackgroundColor $INVERSE
+  LineColor $INVERSE
+  FontColor $ON_INVERSE
+}
+.muted {
+  BackgroundColor $GROUP
+  LineColor $LINE
+  FontColor $FG_MUTED
+}
+</style>

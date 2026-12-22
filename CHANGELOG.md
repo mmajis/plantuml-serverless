@@ -30,6 +30,11 @@ Upgrade from any earlier release: versions up to 0.3.1 are insecure.
 - ETags change (SHA-256), so cached diagrams are fetched again once.
 - Error images from PlantUML show the `!pragma layout smetana` line the service adds.
 
+### Nitor theme
+
+- `!theme nitor` and `!theme nitor-dark` render diagrams in the Nitor brand colours, C4 included. Diagrams without a
+  `!theme` line don't change.
+
 ### Editor
 
 - New web editor, written from scratch: live preview in SVG, PNG or ASCII art, syntax errors marked on their

@@ -1,0 +1,10 @@
+---
+name: nitor-dark
+display_name: Nitor dark
+description: The dark version of the nitor theme.
+author: Nitor
+version: 1.0.0
+source: https://github.com/mmajis/plantuml-serverless
+---
+!$NITOR_MODE = "dark"
+!theme nitor
