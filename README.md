@@ -45,6 +45,10 @@ syntax errors marked on their line, examples, Vim and Emacs keybindings, light a
 The diagram is kept in the URL and in the browser's local storage. "Link to this diagram" gives a
 `/plantuml/uml/<encoded>` link that opens the diagram read-only.
 
+The Style menu sets the diagram's look by adding, changing or removing its `!theme` line (see [Nitor theme](#nitor-theme)),
+so the style goes along with links and copied source. The examples open in the Nitor style, light or dark like the editor.
+A PlantUML server without these themes reports an error on that line; choose Default before taking a diagram there.
+
 The page loads nothing from other origins. It is one HTML file built from `ui/` (TypeScript, Vite, CodeMirror 6), with a
 Content-Security-Policy that allows only its own script and style, by hash.
 

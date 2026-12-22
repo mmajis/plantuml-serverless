@@ -1,8 +1,9 @@
 import "./styles.css";
 import { ApiError, check, editorUrl, imageUrl, render, shareUrl, type Format, type Rendered } from "./api";
+import { acceptsStyle, readStyle, styleChanges, withStyle, type DiagramStyle } from "./diagram-style";
 import { DiagramEditor } from "./editor";
 import { decodeDiagram, diagramKind, encodeDiagram, errorLine, locateApi, MAX_ENCODED_LENGTH } from "./encoding";
-import { DEFAULT_EXAMPLE, EXAMPLES } from "./examples";
+import { DEFAULT_EXAMPLE, EXAMPLES, type Example } from "./examples";
 import { settings, type Keybinding, type ThemeSetting } from "./settings";
 
 function element<T extends HTMLElement = HTMLElement>(id: string): T {
@@ -15,6 +16,8 @@ const ui = {
   homeLink: element<HTMLAnchorElement>("home-link"),
   examplesWrap: element("examples-wrap"),
   examples: element<HTMLSelectElement>("examples"),
+  styleWrap: element("diagram-style-wrap"),
+  style: element<HTMLSelectElement>("diagram-style"),
   formatInputs: [...document.querySelectorAll<HTMLInputElement>('input[name="format"]')],
   themeInputs: [...document.querySelectorAll<HTMLInputElement>('input[name="theme"]')],
   keybindingInputs: [...document.querySelectorAll<HTMLInputElement>('input[name="keybinding"]')],
@@ -119,7 +122,7 @@ function showPreviewError(message: string): void {
   showOnly("error");
 }
 
-async function showRendered(rendered: Rendered): Promise<void> {
+async function showRendered(rendered: Rendered, source: string): Promise<void> {
   renderedBlob = rendered.blob;
   if (format === "txt") {
     ui.text.textContent = await rendered.blob.text();
@@ -139,6 +142,7 @@ async function showRendered(rendered: Rendered): Promise<void> {
     ui.text.hidden = true;
   }
   ui.paper.dataset.format = format;
+  ui.paper.dataset.diagramStyle = format === "txt" ? "default" : readStyle(source);
   showOnly("paper");
   applyZoom();
 }
@@ -273,7 +277,7 @@ async function renderNow(force = false): Promise<void> {
       kind === "uml" ? check(api.base, encoded, controller.signal).catch(() => null) : Promise.resolve(null),
     ]);
     if (sequence !== renderSequence) return;
-    await showRendered(rendered);
+    await showRendered(rendered, source);
     renderedKey = key;
 
     if (checked?.isError) {
@@ -305,11 +309,31 @@ async function renderNow(force = false): Promise<void> {
 
 function onSourceChange(source: string): void {
   if (!shared) settings.saveDraft(source);
+  updateStylePicker(source);
   if (autoRender) {
     scheduleRender();
   } else {
     setStatus("idle", `Not rendered yet. Press ${isMac ? "⌘" : "Ctrl"}+Enter to render.`);
   }
+}
+
+// ---------------------------------------------------------------- diagram style
+
+function updateStylePicker(source: string): void {
+  const available = acceptsStyle(source);
+  ui.style.disabled = !available;
+  ui.style.value = available ? readStyle(source) : "default";
+  ui.styleWrap.title = available || !source.trim() ? "Diagram style" : "Styles don't work with this type of diagram";
+}
+
+function setDiagramStyle(style: DiagramStyle): void {
+  editor.edit(styleChanges(editor.source, style));
+  void renderNow();
+}
+
+/** Examples come in the Nitor style that matches the editor's own theme. */
+function exampleSource(example: Example, dark = isDark()): string {
+  return withStyle(example.source, dark ? "nitor-dark" : "nitor");
 }
 
 // ---------------------------------------------------------------- copy and download
@@ -378,10 +402,20 @@ async function download(): Promise<void> {
 
 const darkQuery = matchMedia("(prefers-color-scheme: dark)");
 
+function isDark(): boolean {
+  return document.documentElement.dataset.theme === "dark";
+}
+
 function applyTheme(setting: ThemeSetting): void {
+  const wasDark = isDark();
   const dark = setting === "dark" || (setting === "system" && darkQuery.matches);
   document.documentElement.dataset.theme = dark ? "dark" : "light";
-  editor?.setDark(dark);
+  if (!editor) return;
+  editor.setDark(dark);
+  // An example nobody has edited keeps matching the editor. The user's own diagrams are left alone.
+  if (!shared && dark !== wasDark && EXAMPLES.some((example) => editor.source === exampleSource(example, wasDark))) {
+    setDiagramStyle(dark ? "nitor-dark" : "nitor");
+  }
 }
 
 function checkRadio(inputs: HTMLInputElement[], value: string): void {
@@ -462,10 +496,10 @@ async function initialSource(): Promise<{ source: string; problem?: string }> {
       return { source: await decodeDiagram(fromLink) };
     } catch {
       const problem = "This link does not contain a diagram that can be read. It may have been cut short.";
-      return shared ? { source: "", problem } : { source: settings.draft() ?? DEFAULT_EXAMPLE.source, problem };
+      return shared ? { source: "", problem } : { source: settings.draft() ?? exampleSource(DEFAULT_EXAMPLE), problem };
     }
   }
-  return { source: settings.draft() ?? DEFAULT_EXAMPLE.source };
+  return { source: settings.draft() ?? exampleSource(DEFAULT_EXAMPLE) };
 }
 
 async function start(): Promise<void> {
@@ -488,7 +522,7 @@ async function start(): Promise<void> {
     parent: ui.editor,
     doc: source,
     readOnly: shared,
-    dark: document.documentElement.dataset.theme === "dark",
+    dark: isDark(),
     onChange: onSourceChange,
     onRenderNow: () => void renderNow(true),
     onSave: () => {
@@ -497,12 +531,14 @@ async function start(): Promise<void> {
       void renderNow();
     },
   });
+  updateStylePicker(source);
   if (keybinding !== "default") void editor.setKeybinding(keybinding);
 
   if (shared) {
     document.body.classList.add("shared");
     ui.sharedBanner.hidden = false;
     ui.examplesWrap.hidden = true;
+    ui.styleWrap.hidden = true;
     ui.openInEditor.href = editorUrl(api.base, api.sharedEncoded!);
     ui.openInEditor.addEventListener("click", () => settings.saveDraft(editor.source));
     document.title = "Shared diagram · PlantUML Serverless";
@@ -513,11 +549,12 @@ async function start(): Promise<void> {
     const example = EXAMPLES.find((candidate) => candidate.id === ui.examples.value);
     ui.examples.value = "";
     if (!example) return;
-    editor.replace(example.source);
+    editor.replace(exampleSource(example));
     editor.focus();
     toast(`Loaded example: ${example.name}. ${isMac ? "⌘" : "Ctrl"}+Z undoes it.`);
     void renderNow();
   });
+  ui.style.addEventListener("change", () => setDiagramStyle(ui.style.value as DiagramStyle));
   for (const input of ui.formatInputs) {
     input.addEventListener("change", () => {
       format = input.value as Format;
