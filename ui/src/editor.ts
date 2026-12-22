@@ -1,7 +1,7 @@
 // The CodeMirror editor: setup, theme (from CSS variables), diagnostics and keybinding modes.
 
 import { autocompletion, closeBrackets, closeBracketsKeymap, completionKeymap } from "@codemirror/autocomplete";
-import { defaultKeymap, history, historyKeymap, indentWithTab, toggleComment } from "@codemirror/commands";
+import { defaultKeymap, history, historyKeymap, indentWithTab, isolateHistory, toggleComment } from "@codemirror/commands";
 import { bracketMatching, HighlightStyle, indentOnInput, syntaxHighlighting } from "@codemirror/language";
 import { lintGutter, lintKeymap, setDiagnostics, type Diagnostic } from "@codemirror/lint";
 import { highlightSelectionMatches, searchKeymap } from "@codemirror/search";
@@ -19,6 +19,7 @@ import {
   rectangularSelection,
 } from "@codemirror/view";
 import { tags as t } from "@lezer/highlight";
+import type { TextChange } from "./diagram-style";
 import { plantuml } from "./plantuml-language";
 import type { Keybinding } from "./settings";
 
@@ -195,6 +196,11 @@ export class DiagramEditor {
       selection: { anchor: 0 },
       scrollIntoView: true,
     });
+  }
+
+  /** Applies small edits as one undoable change. The cursor stays where it is. */
+  edit(changes: TextChange[]): void {
+    if (changes.length > 0) this.view.dispatch({ changes, annotations: isolateHistory.of("full") });
   }
 
   setDark(dark: boolean): void {

@@ -277,7 +277,25 @@ code {
   transition: border-color 120ms;
 }
 
-.select-wrap select:hover {
+.select-prefix {
+  position: absolute;
+  left: 12px;
+  color: var(--text-muted);
+  font-size: 13px;
+  line-height: 1;
+  pointer-events: none;
+}
+
+.select-prefix + select {
+  padding-left: 48px;
+}
+
+.select-wrap select:disabled {
+  color: var(--text-faint);
+  cursor: not-allowed;
+}
+
+.select-wrap select:enabled:hover {
   border-color: var(--text);
 }
 
@@ -592,6 +610,16 @@ body.shared #render-button {
   transition: opacity 160ms;
 }
 
+/* The margin continues the background of the Nitor diagram themes, instead of framing them in white. */
+.paper[data-diagram-style="nitor"] {
+  background: #f5f5f5;
+}
+
+.paper[data-diagram-style="nitor-dark"] {
+  background: #0b0b0b;
+  outline: 1px solid var(--border);
+}
+
 .paper img {
   display: block;
   max-width: none;
@@ -881,12 +909,19 @@ body.shared #render-button {
 
 /* ------------------------------------------------------------ small screens */
 
-@media (max-width: 900px) {
+@media (max-width: 1040px) {
   .label-wide {
     display: none;
   }
 
   .brand-muted {
+    display: none;
+  }
+}
+
+@media (min-width: 721px) and (max-width: 820px) {
+  .brand-name,
+  .toolbar-divider {
     display: none;
   }
 }

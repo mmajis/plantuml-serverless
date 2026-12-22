@@ -41,6 +41,8 @@ Upgrade from any earlier release: versions up to 0.3.1 are insecure.
   line, nine examples, copy menu (share link, image URL, Markdown, HTML, encoded string, source), download, zoom,
   light and dark themes, Vim and Emacs keybindings, and a layout for phones.
 - The editor uses the Nitor brand colours, in light and dark.
+- A Style menu switches a diagram between the default look and the Nitor themes by editing its `!theme` line.
+  Examples open in the Nitor style that matches the editor's light or dark theme.
 - Shared links (`/uml/{encoded}`) open the diagram read-only, with a button to edit it. Old links and drafts
   saved by the previous editor still work.
 

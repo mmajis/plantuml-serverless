@@ -108,6 +108,63 @@ for (const example of EXAMPLES) {
   });
 }
 
+const style = (page: Page) => page.locator("#diagram-style");
+
+test("the style picker edits the theme line in the diagram, and follows it", async ({ page }) => {
+  await page.goto("./");
+  await setSource(page, "@startuml\n!include <C4/C4_Container>\nPerson(a, \"A\")\n@enduml");
+  await expect(style(page)).toHaveValue("default");
+
+  await style(page).selectOption("nitor-dark");
+  await expect(page.locator(".cm-line").nth(1)).toHaveText("!theme nitor-dark");
+  await expectRendered(page);
+  await expect(page.locator("#paper")).toHaveAttribute("data-diagram-style", "nitor-dark");
+  expect(await copied(page, "source")).toBe("@startuml\n!theme nitor-dark\n!include <C4/C4_Container>\nPerson(a, \"A\")\n@enduml");
+
+  await style(page).selectOption("nitor");
+  await expect(page.locator(".cm-line").nth(1)).toHaveText("!theme nitor");
+  await style(page).selectOption("default");
+  await expect(editor(page)).not.toContainText("!theme");
+
+  await editor(page).click();
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect(style(page)).toHaveValue("nitor");
+
+  await setSource(page, "@startuml\n!theme cyborg\nA -> B\n@enduml");
+  await expect(style(page)).toHaveValue("custom");
+  await setSource(page, "@startmath\nx^2\n@endmath");
+  await expect(style(page)).toBeDisabled();
+});
+
+test("examples match the editor's theme, and untouched ones follow it", async ({ page }) => {
+  await page.emulateMedia({ colorScheme: "dark" });
+  await page.goto("./");
+  await expectRendered(page);
+  await expect(style(page)).toHaveValue("nitor-dark");
+  await expect(page.locator("#paper")).toHaveAttribute("data-diagram-style", "nitor-dark");
+
+  await page.emulateMedia({ colorScheme: "light" });
+  await expect(style(page)).toHaveValue("nitor");
+  await expect(page.locator("#paper")).toHaveAttribute("data-diagram-style", "nitor");
+  await page.locator("#examples").selectOption("class");
+  await expect(page.locator(".cm-line").nth(1)).toHaveText("!theme nitor");
+
+  // the user's own diagram keeps its style
+  await setSource(page, "@startuml\n!theme nitor\nMine -> Too\n@enduml");
+  await page.emulateMedia({ colorScheme: "dark" });
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+  await expect(style(page)).toHaveValue("nitor");
+});
+
+test("the toolbar fits at every width", async ({ page }) => {
+  await page.goto("./");
+  await expectRendered(page);
+  for (const width of [360, 720, 721, 820, 821, 1040, 1041, 1280]) {
+    await page.setViewportSize({ width, height: 700 });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth), `at ${width} px`).toBeLessThanOrEqual(width);
+  }
+});
+
 test("copy menu gives working URLs", async ({ page, request }) => {
   await page.goto("./");
   await expectRendered(page);
@@ -134,6 +191,7 @@ test("a shared link opens read-only and can be taken into the editor", async ({ 
   await expect(page.locator("#shared-banner")).toBeVisible();
   await expect(editor(page)).toContainText("Shared -> Diagram : hello");
   await expect(editor(page)).toHaveAttribute("contenteditable", "false");
+  await expect(style(page)).toBeHidden();
   await expectRendered(page);
 
   await page.locator("#open-in-editor").click();
