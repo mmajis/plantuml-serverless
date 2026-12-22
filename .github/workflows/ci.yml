@@ -3,6 +3,8 @@ name: CI
 # Builds and tests everything, builds the container image, runs the smoke test against it and
 # scans it for known vulnerabilities. Runs on every push and pull request, and once a week on
 # master so that newly published vulnerabilities and base image fixes are picked up.
+# A push to master, such as a merged pull request, is then deployed to dev, with the same image that
+# was tested and scanned here.
 
 on:
   push:
@@ -26,9 +28,10 @@ defaults:
 env:
   # Tools that Dependabot cannot update. Bump them by hand (see docs/MODERNIZATION_PLAN.md, Phase 5).
   CFN_LINT_VERSION: "1.64.0"
+  SAM_CLI_VERSION: "1.175.0" # same as in deploy.yml
   TRIVY_VERSION: "0.77.0"
   TRIVY_SHA256: "c9504e6ff8184b91e8e7266c84ad8538f76347f1e5488e07cb083855883cd9a6" # trivy_0.77.0_Linux-64bit.tar.gz
-  IMAGE: plantuml-serverless:ci
+  SAM_CLI_TELEMETRY: "0"
 
 jobs:
   verify:
@@ -140,8 +143,20 @@ jobs:
           name: build-output
           path: target
 
+      - name: Install SAM CLI
+        run: pipx install "aws-sam-cli==${SAM_CLI_VERSION}"
+
+      # Built with SAM, like the Deploy workflow does, so that deploy-dev can deploy this image as it is.
+      # SAM builds the image once; all functions use it.
       - name: Build image
-        run: docker build --pull -f lambdacontainer/Dockerfile -t "${IMAGE}" .
+        run: |
+          sam build --config-env ci
+          images=$(grep -h 'ImageUri:' .aws-sam/build/template.yaml | awk '{print $2}' | sort -u)
+          if [ "$(echo "${images}" | wc -l)" -ne 1 ]; then
+            echo "::error::expected one image for all functions, got: ${images}"
+            exit 1
+          fi
+          echo "IMAGE=${images}" >> "${GITHUB_ENV}"
 
       # Every handler through the Lambda Runtime Interface Emulator, including the %getenv canary
       - name: Smoke test
@@ -194,6 +209,25 @@ jobs:
           if-no-files-found: ignore
           retention-days: 30
 
+      # The image and the template that refers to it, for deploy-dev. Runs only after the smoke test and
+      # the vulnerability gate have passed.
+      - name: Export image for deployment
+        if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/master' }}
+        run: |
+          mkdir deploy-image
+          cp .aws-sam/build/template.yaml deploy-image/
+          docker save "${IMAGE}" | zstd -T0 -3 -o deploy-image/image.tar.zst
+
+      - name: Upload image for deployment
+        if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/master' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: deploy-image
+          path: deploy-image/
+          if-no-files-found: error
+          compression-level: 0 # already compressed
+          retention-days: 1
+
   # Publishes the image scan to the repository's Security tab. Only for master, where the
   # results describe what gets released; pull requests get the pass or fail from the gate above.
   security-report:
@@ -218,3 +252,17 @@ jobs:
         with:
           sarif_file: trivy.sarif
           category: trivy-image
+
+  # Deploys master to the dev environment once the jobs above have passed, using the image they built,
+  # tested and scanned. Only for pushes, so the weekly scan doesn't deploy. Production is deployed by hand with the Deploy workflow.
+  deploy-dev:
+    name: Deploy to dev
+    needs: [verify, image]
+    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/master' }}
+    permissions:
+      contents: read
+      id-token: write # request the OIDC token that the AWS role trusts
+    uses: ./.github/workflows/deploy.yml
+    with:
+      environment: dev
+      image-artifact: deploy-image

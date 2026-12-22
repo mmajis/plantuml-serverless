@@ -3,6 +3,9 @@ name: Deploy
 # Deploys the stack to a GitHub environment (for example dev or production) with short-lived AWS
 # credentials from GitHub's OpenID Connect provider: no AWS keys are stored anywhere.
 #
+# Runs by hand for any environment. ci.yml also calls it to deploy master to dev after its checks pass;
+# it passes the image it has already tested and scanned (image-artifact), so that nothing is built twice.
+#
 # One-time setup per environment (README.md, "Deploy from GitHub Actions"):
 #   1. Create a stack from deploy/github-deploy-role.yml in the AWS account.
 #   2. Create the GitHub environment and set its variables from that stack's outputs:
@@ -11,9 +14,9 @@ name: Deploy
 #   3. Add protection rules to the environment, such as required reviewers and the branches allowed
 #      to deploy. The AWS role trusts only jobs that run in that environment.
 #
-# The job builds and tests, builds the image with SAM, runs the smoke test and the vulnerability gate
-# on that exact image, deploys it, then checks the live API (cold and warm timings) and runs the
-# browser tests against it.
+# Without image-artifact, the job builds and tests, builds the image with SAM, and runs the smoke test
+# and the vulnerability gate on that exact image. Either way it then deploys the image, checks the live
+# API (cold and warm timings) and runs the browser tests against it.
 
 on:
   workflow_dispatch:
@@ -22,12 +25,20 @@ on:
         description: GitHub environment to deploy to
         type: environment
         required: true
+  workflow_call:
+    inputs:
+      environment:
+        description: GitHub environment to deploy to
+        type: string
+        required: true
+      image-artifact:
+        description: >-
+          Artifact of the calling run with a tested and scanned image (image.tar.zst) and the SAM template
+          that refers to it (template.yaml). Empty to build, test and scan a new image.
+        type: string
+        default: ""
 
 permissions: {}
-
-concurrency:
-  group: deploy-${{ inputs.environment }}
-  cancel-in-progress: false
 
 defaults:
   run:
@@ -45,6 +56,10 @@ jobs:
     name: Deploy to ${{ inputs.environment }}
     runs-on: ubuntu-24.04
     timeout-minutes: 40
+    # One deployment per environment at a time, started by hand or by CI. The newest waiting one runs next.
+    concurrency:
+      group: deploy-${{ inputs.environment }}
+      cancel-in-progress: false
     environment:
       name: ${{ inputs.environment }}
       url: ${{ steps.stack.outputs.url }}
@@ -99,16 +114,41 @@ jobs:
 
       # Unit, contract, security and UI unit tests. The browser tests run against the deployment below.
       - name: Build and test
+        if: ${{ !inputs.image-artifact }}
         run: |
           ./mvnw -B --no-transfer-progress package
+          echo "${GITHUB_WORKSPACE}/ui/node" >> "${GITHUB_PATH}"
+
+      # The browser tests below need Node.js and the UI dependencies, but the build isn't needed.
+      - name: Install Node.js and UI dependencies
+        if: ${{ inputs.image-artifact }}
+        run: |
+          ./mvnw -B --no-transfer-progress initialize
           echo "${GITHUB_WORKSPACE}/ui/node" >> "${GITHUB_PATH}"
 
       - name: Install SAM CLI
         run: pipx install "aws-sam-cli==${SAM_CLI_VERSION}"
 
+      - name: Download the tested image
+        if: ${{ inputs.image-artifact }}
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ inputs.image-artifact }}
+          path: ${{ runner.temp }}/deploy-image
+
+      # Puts the image and the template where "sam build" would have left them. "sam deploy" finds the
+      # image by the local tag in the template and pushes it.
+      - name: Load the tested image
+        if: ${{ inputs.image-artifact }}
+        run: |
+          zstd -dc "${RUNNER_TEMP}/deploy-image/image.tar.zst" | docker load
+          mkdir -p .aws-sam/build
+          cp "${RUNNER_TEMP}/deploy-image/template.yaml" .aws-sam/build/
+
       # SAM builds the image once; all functions use it.
       - name: Build image
         id: image
+        if: ${{ !inputs.image-artifact }}
         run: |
           sam build --config-env ci
           images=$(grep -h 'ImageUri:' .aws-sam/build/template.yaml | awk '{print $2}' | sort -u)
@@ -119,11 +159,13 @@ jobs:
           echo "image=${images}" >> "${GITHUB_OUTPUT}"
 
       - name: Smoke test
+        if: ${{ !inputs.image-artifact }}
         env:
           IMAGE: ${{ steps.image.outputs.image }}
         run: python3 scripts/smoke-test.py "${IMAGE}"
 
       - name: Install Trivy
+        if: ${{ !inputs.image-artifact }}
         run: |
           curl -fsSL -o "${RUNNER_TEMP}/trivy.tar.gz" \
             "https://github.com/aquasecurity/trivy/releases/download/v${TRIVY_VERSION}/trivy_${TRIVY_VERSION}_Linux-64bit.tar.gz"
@@ -135,6 +177,7 @@ jobs:
       # Same gate as CI, on the exact image that gets deployed (the image build applies the latest
       # Amazon Linux updates, so it is never quite the image CI scanned).
       - name: Vulnerability gate
+        if: ${{ !inputs.image-artifact }}
         env:
           IMAGE: ${{ steps.image.outputs.image }}
         run: |
