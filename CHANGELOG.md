@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.0.0 (unreleased)
+## 1.0.0 (2026-12-22)
 
 A rewrite of the service around a current, sandboxed PlantUML. The HTTP API keeps its routes, status codes and
 response formats, so existing clients (such as editor plugins that use a PlantUML server URL) should keep working.
