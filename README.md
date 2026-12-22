@@ -267,7 +267,8 @@ deployed. Other environments are deployed by hand.
 
 `scripts/api-check.py` checks a deployed API over HTTP: every route, binary PNG responses, security headers,
 gzip and ETags, error responses, and that `%getenv` cannot read the function's environment. It waits while API
-Gateway is still propagating a new deployment (403 `MissingAuthenticationTokenException` on every route). Run right
+Gateway is still propagating a new deployment (403 `MissingAuthenticationTokenException` on every route) or a new
+custom domain (a certificate for another name, until every API Gateway server has the new one). Run right
 after a deployment, its first requests show cold start times. Every time includes the network, so it also prints a
 baseline: a request the gateway answers without a function.
 

@@ -20,6 +20,7 @@ import gzip
 import json
 import os
 import socket
+import ssl
 import statistics
 import sys
 import time
@@ -74,39 +75,65 @@ def get(url, headers=None):
 # API Gateway answers 403 with this error type for routes it does not know. Right after a deployment
 # an edge-optimized API gives it for every route for a few seconds, before the stage has propagated.
 NOT_YET_ROUTED = "MissingAuthenticationTokenException"
+# ... and with this one for a custom domain that is not mapped to a stage yet.
+NOT_YET_MAPPED = "ForbiddenException"
 PROPAGATION_WAIT = 90
+DOMAIN_WAIT = 300
+DOMAIN_STREAK = 15
+HOSTNAME_MISMATCH = 62  # OpenSSL's X509_V_ERR_HOSTNAME_MISMATCH
 
 
-def get_when_routed(url, headers=None):
+def domain_not_ready(error):
+    """Whether a new custom domain can fail like this at first: its name does not resolve yet, or
+    API Gateway still answers with its own certificate."""
+    reason = error.reason
+    return isinstance(reason, socket.gaierror) or (
+        isinstance(reason, ssl.SSLCertVerificationError) and reason.verify_code == HOSTNAME_MISMATCH)
+
+
+def get_when_ready(url, headers=None, not_ready=(NOT_YET_ROUTED, NOT_YET_MAPPED)):
     """Like get(), but waits out API Gateway's propagation after a deployment. The retried
     requests never reach a function, so the first answer that does still shows a cold start."""
     deadline = time.time() + PROPAGATION_WAIT
     while True:
-        status, response_headers, body, seconds = get(url, headers)
-        if status != 403 or response_headers.get("x-amzn-errortype") != NOT_YET_ROUTED or time.time() > deadline:
-            return status, response_headers, body, seconds
+        try:
+            status, response_headers, body, seconds = get(url, headers)
+            if status != 403 or response_headers.get("x-amzn-errortype") not in not_ready or time.time() > deadline:
+                return status, response_headers, body, seconds
+        except urllib.error.URLError as error:
+            if not domain_not_ready(error) or time.time() > deadline:
+                raise
         time.sleep(3)
 
 
 def wait_for_custom_domain(base):
-    """Waits until a new custom domain resolves and API Gateway has mapped it to the stage (until then
-    it answers 403 ForbiddenException). The requests never reach a function."""
-    deadline = time.time() + PROPAGATION_WAIT
-    while time.time() < deadline:
+    """Waits until a custom domain answers DOMAIN_STREAK times in a row. A new domain reaches API
+    Gateway's servers one by one, so a good answer can be followed by a bad one from another server.
+    The requests never reach a function."""
+    deadline = time.time() + DOMAIN_WAIT
+    streak, problem = 0, None
+    while streak < DOMAIN_STREAK:
+        if time.time() > deadline:
+            sys.exit("%s is not ready after %d s: %s" % (base, DOMAIN_WAIT, problem))
         try:
             _, response_headers, _, _ = get(base + "/no-such-route")
-            if response_headers.get("x-amzn-errortype") != "ForbiddenException":
-                return
+            ready = response_headers.get("x-amzn-errortype") != NOT_YET_MAPPED
+            if not ready:
+                problem = "403 " + NOT_YET_MAPPED
         except urllib.error.URLError as error:
-            if not isinstance(error.reason, socket.gaierror):
+            if not domain_not_ready(error):
                 raise
-        time.sleep(3)
+            ready, problem = False, error.reason
+        if not ready:
+            print("Waiting for the custom domain: %s" % problem, flush=True)
+        streak = streak + 1 if ready else 0
+        time.sleep(1 if ready else 3)
 
 
 def network_baseline(base):
     """Median time of a request that API Gateway answers itself, without a function: the network
     and gateway part of every timing below. Locally, an unknown route answers the same way."""
-    times = [get(base + "/no-such-route")[3] for _ in range(5)]
+    times = [get_when_ready(base + "/no-such-route", not_ready=(NOT_YET_MAPPED,))[3] for _ in range(5)]
     return statistics.median(times)
 
 
@@ -117,7 +144,7 @@ class Checker:
         self.baseline = 0.0
 
     def check(self, name, path, want_status, checks=(), headers=None):
-        status, response_headers, body, seconds = get_when_routed(self.base + path, headers)
+        status, response_headers, body, seconds = get_when_ready(self.base + path, headers)
         problems = []
         if status != want_status:
             problems.append("status %s, wanted %s" % (status, want_status))
@@ -192,15 +219,16 @@ def run(base):
     checker = Checker(base)
     seq, classes = encode(SEQUENCE), encode(CLASSES)
 
-    wait_for_custom_domain(checker.base)
+    url = urllib.parse.urlsplit(checker.base)
+    if url.scheme == "https" and not url.path:
+        wait_for_custom_domain(checker.base)
     baseline = network_baseline(checker.base)
     checker.baseline = baseline
     print("Network baseline (a request the gateway answers without a function): %.0f ms" % (baseline * 1000))
     print("First request per route (cold right after a deployment):")
     # At the root of a custom domain there is no path to add the slash to.
-    base_path = urllib.parse.urlsplit(checker.base).path
-    if base_path:
-        checker.check("GET / without trailing slash", "", 301, [header("location", base_path + "/")])
+    if url.path:
+        checker.check("GET / without trailing slash", "", 301, [header("location", url.path + "/")])
     _, page_headers, _ = checker.check("GET / (editor page, gzip)", "/", 200,
                                        [HTML, EDITOR_CSP, NO_FRAMES, NOSNIFF, gzipped_page, header("etag", "ui-")],
                                        {"Accept-Encoding": "gzip"})
@@ -229,7 +257,7 @@ def run(base):
     print("Warm requests:")
     warm = []
     for i in range(10):
-        status, _, _, seconds = get("%s/svg/%s" % (checker.base, encode(SEQUENCE + "\n' %d %f" % (i, time.time()))))
+        status, _, _, seconds = get_when_ready("%s/svg/%s" % (checker.base, encode(SEQUENCE + "\n' %d %f" % (i, time.time()))))
         if status == 200:
             warm.append(seconds)
     if warm:
